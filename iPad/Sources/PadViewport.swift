@@ -650,6 +650,11 @@ struct PadViewport: UIViewRepresentable {
                 return
             }
             if model.viewerOnly {  // looking only: a tap lights up what is under it, and nothing opens for editing
+                if model.pickingRenderFocus {  // Select focus point (the Render options on a phone): the tap puts the sharp spot there
+                    if let hit = model.focusPoint(origin: world(r.origin), direction: world(r.direction)) { model.setRenderFocus(hit) }
+                    view.setNeedsDisplay()
+                    return
+                }
                 if raw != 0, let last = lastTap, now - last.time < 0.35, hypot(p.x - last.point.x, p.y - last.point.y) < 24,
                    PickID(raw: raw).isFace {  // a double tap on a face brings the camera in to it
                     lastTap = nil

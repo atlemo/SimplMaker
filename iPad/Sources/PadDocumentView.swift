@@ -199,8 +199,7 @@ struct PadDocumentView: View {
                 if viewer, model.renderView { PadPhoneRenderBar(model: model).padding(.bottom, Panel.bottomSafe + 12) }
             }
             .sheet(isPresented: Binding(get: { viewer && model.renderView && model.showRenderOptions }, set: { model.showRenderOptions = $0 })) {
-                RenderPanel(model: model, inSheet: true)
-                    .presentationDetents([.medium, .large])
+                PadRenderSheet(model: model)
             }
             .onChange(of: model.renderView) { if viewer, model.renderView { model.showRenderOptions = false } }
             .modifier(PadDialogs(model: model))
@@ -779,6 +778,60 @@ struct PiecesExportSheet: View {
                 }
             }
         }
+    }
+}
+
+/// The Render options in a sheet (a phone, the folded Duo). Select focus point lowers the sheet to a short strip that says what to do,
+/// so the part can be tapped; once the spot is tapped (or Cancel is), the sheet goes back to the height it had.
+private struct PadRenderSheet: View {
+    @Bindable var model: DocumentModel
+    @State private var detent: PresentationDetent = .medium
+    /// The height the sheet had before the focus pick lowered it, to go back to.
+    @State private var before: PresentationDetent?
+    private static let peek = PresentationDetent.height(96)
+
+    var body: some View {
+        let picking = model.pickingRenderFocus
+        RenderPanel(model: model, inSheet: true)  // kept while picking (only hidden), so its tab is still the one it was
+            .opacity(picking ? 0 : 1)
+            .allowsHitTesting(!picking)
+            .accessibilityHidden(picking)
+            .overlay { if picking { prompt } }
+            .presentationDetents([Self.peek, .medium, .large], selection: $detent)
+            .presentationBackgroundInteraction(.enabled(upThrough: Self.peek))  // the part can be tapped under the short sheet
+            .interactiveDismissDisabled(picking)
+            .onChange(of: model.pickingRenderFocus) { _, picking in
+                if picking {
+                    before = detent
+                    detent = Self.peek
+                } else if let before {
+                    self.before = nil
+                    detent = before
+                }
+            }
+            .onChange(of: detent) { _, now in
+                // Pulled up while picking: the options are wanted after all, so the pick ends and the sheet stays where it was pulled.
+                if model.pickingRenderFocus, now != Self.peek { before = nil; model.togglePickingRenderFocus() }
+            }
+            .onDisappear { if model.pickingRenderFocus { model.togglePickingRenderFocus() } }
+    }
+
+    private var prompt: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "scope").font(.title2).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Tap the spot to keep sharp").font(.headline)
+                Text("The rest blurs with distance").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Button("Cancel") { model.togglePickingRenderFocus() }
+                .buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)  // clear of the grabber
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
