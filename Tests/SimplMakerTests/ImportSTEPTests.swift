@@ -47,6 +47,21 @@ import Testing
         #expect(abs((model.result?.body(f.id)?.volume ?? 0) - 2000) < 1e-6)
     }
 
+    #if os(macOS)
+    /// A STEP file opened from Finder: the new part is handed the file, starts in Design and imports it.
+    @Test func aPartOpenedFromAFileImportsIt() async throws {
+        let url = try stepFile("Bracket.step", width: 20)
+        let before = try Data(contentsOf: url)
+        let model = CADFile(importing: url).model
+        #expect(model.workspace == .design && model.pendingImport == url)
+        try await settle(model)
+        #expect(await model.importSTEP(from: url))
+        try await settle(model)
+        #expect(model.bodies.map(\.name) == ["Bracket"])
+        #expect(try Data(contentsOf: url) == before)
+    }
+    #endif
+
     @Test func aFileThatIsNotSTEPShowsWhy() async throws {
         let model = DocumentModel()
         try await settle(model)

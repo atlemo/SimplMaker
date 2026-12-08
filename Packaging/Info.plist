@@ -30,6 +30,16 @@
 			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
 		</dict>
 	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.iso.step</string>
+			<key>UTTypeDescription</key><string>STEP 3D Model</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.3d-content</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>step</string><string>stp</string></array></dict>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -38,6 +48,20 @@
 			<key>LSHandlerRank</key><string>Owner</string>
 			<key>CFBundleTypeIconFile</key><string>DocIcon</string>
 			<key>LSItemContentTypes</key><array><string>com.simplmaker.document</string></array>
+		</dict>
+		<!-- Opened from Finder as a new part (see OpenedFiles). Viewer and Alternate: the file is never written to, and
+		     SimplMaker does not take it over from the app that has it now. -->
+		<dict>
+			<key>CFBundleTypeName</key><string>STEP 3D Model</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.iso.step</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>STL 3D Model</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.standard-tesselated-geometry-format</string></array>
 		</dict>
 	</array>
 </dict>

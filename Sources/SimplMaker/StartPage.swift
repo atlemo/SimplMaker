@@ -86,7 +86,7 @@ struct StartPage: View {
             layout {
                 Button { newPart() } label: { Label("New Part", systemImage: "plus") }
                     .buttonStyle(StartButtonStyle(prominent: true))
-                Button { NSDocumentController.shared.openDocument(nil) } label: { Label("Open…", systemImage: "folder") }
+                Button { OpenedFiles.choose() } label: { Label("Open…", systemImage: "folder") }
                     .buttonStyle(StartButtonStyle(prominent: false))
             }
             // Only until the tutorial has been done once: after that the start page has nothing to say about it (it stays in the Help menu).

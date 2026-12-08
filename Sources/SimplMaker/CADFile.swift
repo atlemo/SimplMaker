@@ -27,6 +27,8 @@ final class CADFile: ReferenceFileDocument, @unchecked Sendable {
     private let startsTutorial: Bool
     /// The window opens in Design, not on the Start page (a part made on purpose, from the Start page's New Part, ⌘N or a new tab).
     private let startsInDesign: Bool
+    /// A STEP or STL file the new part is to import once its window is up (the part was opened from that file).
+    private let importing: URL?
     @MainActor private var guideStorage: TutorialGuide?
     /// A picture of the part (PNG), stored in the file for Finder's Quick Look: the one read from the file until the part changes,
     /// then the latest drawn. Readable from any thread, like `latest`.
@@ -35,10 +37,11 @@ final class CADFile: ReferenceFileDocument, @unchecked Sendable {
     /// The file this document is shown from (nil until it is saved), where the Start page's recent parts keep the latest picture (see `RecentPictures`).
     @MainActor var fileURL: URL?
 
-    init(document: CADDocument = CADDocument(), tutorial: Bool = false, startsInDesign: Bool = false) {
+    init(document: CADDocument = CADDocument(), tutorial: Bool = false, startsInDesign: Bool = false, importing: URL? = nil) {
         initial = document
         startsTutorial = tutorial
-        self.startsInDesign = startsInDesign
+        self.startsInDesign = startsInDesign || importing != nil
+        self.importing = importing
         latest = OSAllocatedUnfairLock(initialState: document)
     }
 
@@ -47,6 +50,7 @@ final class CADFile: ReferenceFileDocument, @unchecked Sendable {
         initial = try CADDocument.decode(data)
         startsTutorial = tutorial
         startsInDesign = false
+        importing = nil
         latest = OSAllocatedUnfairLock(initialState: initial)
         thumbnail.withLock { $0 = CADDocument.thumbnail(in: data) }
     }
@@ -67,6 +71,7 @@ final class CADFile: ReferenceFileDocument, @unchecked Sendable {
         if let m = modelStorage { return m }
         let m = DocumentModel(document: initial)
         if startsInDesign { m.workspace = .design }
+        m.pendingImport = importing
         m.onDocumentChange = { [weak self, latest] doc in
             latest.withLock { $0 = doc }
             Task { @MainActor in self?.scheduleThumbnail() }

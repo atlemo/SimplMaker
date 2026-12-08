@@ -47,6 +47,14 @@ extension Notification.Name {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var watches: [NSKeyValueObservation] = []
 
+    /// Gives a part that has no file yet a name, which the title, the tab and the Save panel then use.
+    func nameUnsavedPart(_ name: String) {
+        guard let document = window?.windowController?.document as? NSDocument, document.fileURL == nil else { return }
+        document.displayName = name
+        window?.windowController?.synchronizeWindowTitleWithDocumentName()
+        refresh()
+    }
+
     /// Starts following the tab group of `window`, and hangs the strip from its title bar.
     func attach(to window: NSWindow) {
         guard self.window !== window else { return refresh() }

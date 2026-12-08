@@ -52,6 +52,8 @@ final class DocumentModel {
     /// The highlight of what a new feature was made from, kept on screen (the selection itself is already
     /// cleared) until the rebuild lands, so it doesn't fade out ahead of the solid.
     private var highlightPendingRebuild: [UInt32] = []
+    /// The file this new part was opened from, until its window imports it (see `OpenedFiles`).
+    @ObservationIgnored var pendingImport: URL?
     /// A STEP or STL file is being read (see importSTEP).
     private(set) var isImporting = false
     /// What a big import is doing, for a card over the view and the status bar. Nil while a file is only being read.

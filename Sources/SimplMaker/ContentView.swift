@@ -155,6 +155,9 @@ struct DocumentWindow: View {
             if let fileURL { RecentParts.note(fileURL) }
             AppWindows.openWindow = openWindow
             if guide.isActive, model.workspace == .start { model.setWorkspace(.design) }  // a part opened to its tutorial
+            #if os(macOS)
+            importPendingFile()
+            #endif
         }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         // A part that is only a Start page is a launcher, not a part (see `StartPageWindows`).
@@ -175,6 +178,17 @@ struct DocumentWindow: View {
         .overlay { if fileDropTargeted { FileDropHighlight() } }
         .animation(.easeOut(duration: DS.Duration.fast), value: fileDropTargeted)
     }
+
+    #if os(macOS)
+    /// A part opened from a STEP or STL file in Finder imports it now that its window is up, and takes the file's name.
+    private func importPendingFile() {
+        guard let url = model.pendingImport else { return }
+        model.pendingImport = nil
+        Task {
+            if await model.importSTEP(from: url) { chrome.nameUnsavedPart(url.deletingPathExtension().lastPathComponent) }
+        }
+    }
+    #endif
 
     /// How far the island bar reaches down from the top of the content: the panels start under it. Nothing while the UI is hidden.
     /// The ribbon is in every workspace but Start, which is a page of its own: a way out is on the page itself (and Window → Start brings it back).

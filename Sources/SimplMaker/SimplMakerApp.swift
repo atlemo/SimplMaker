@@ -29,7 +29,7 @@ struct SimplMakerApp: App {
     var body: some Scene {
         // The first part of a launch (nothing else open) is the Start page's; a part made while others are open (⌘N, a new tab) is made on
         // purpose and opens in Design.
-        DocumentGroup(newDocument: { CADFile(startsInDesign: OpenParts.any) }) { configuration in
+        DocumentGroup(newDocument: { CADFile(startsInDesign: OpenParts.any, importing: OpenedFiles.nextModel()) }) { configuration in
             ContentView(file: configuration.document, fileURL: configuration.fileURL)
                 .frame(minWidth: 1080, minHeight: 560)  // room for the default toolbar row (every Modify tool pinned)
                 .background(WindowSizeMemory())
@@ -44,6 +44,7 @@ struct SimplMakerApp: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
         .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])  // or SwiftUI opens this window too when a file is opened from Finder
     }
 }
 
@@ -72,6 +73,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if AIFeature.isAvailable { AIConnection.shared.stop() }  // closes the connections and marks the connection file as not running
     }
+
+    /// Files from Finder or the Dock, STEP and STL among them (the system alone would only open parts).
+    func application(_ application: NSApplication, open urls: [URL]) { OpenedFiles.open(urls) }
+
+    /// File ▸ Open… (⌘O). The delegate is asked before the document controller, whose panel offers parts only.
+    @objc func openDocument(_ sender: Any?) { OpenedFiles.choose() }
 
     /// An empty part at launch, which opens on the Start page.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }

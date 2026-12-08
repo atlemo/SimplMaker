@@ -3,6 +3,7 @@
 // Copyright © 2026 Atle Mo
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -79,3 +80,35 @@ struct FileDropHighlight: View {
             .transition(.opacity)
     }
 }
+
+#if os(macOS)
+/// Files to open: from File ▸ Open…, a double-click or Open With in Finder, a drop on the Dock icon. A STEP or STL file becomes a
+/// new, unsaved part with the file imported in it (the file is only read, never written); anything else is a part to open.
+enum OpenedFiles {
+    /// STEP and STL files waiting for the new part that takes them. Locked: the DocumentGroup makes new parts off the main thread.
+    private static let waiting = OSAllocatedUnfairLock<[URL]>(initialState: [])
+
+    static func nextModel() -> URL? { waiting.withLock { $0.isEmpty ? nil : $0.removeFirst() } }
+
+    /// File ▸ Open… and the Start page's Open…. The system's own panel only offers parts, so this one stands in for it.
+    @MainActor static func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.simplMaker] + DroppedFileKind.modelExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { open(panel.urls) }
+    }
+
+    @MainActor static func open(_ urls: [URL]) {
+        for url in urls {
+            if DroppedFileKind(url) == .model {
+                waiting.withLock { $0.append(url) }
+                PartWindows.open { NSDocumentController.shared.newDocument(nil) }
+            } else {
+                NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                    if let error { Task { @MainActor in _ = NSApp.presentError(error) } }
+                }
+            }
+        }
+    }
+}
+#endif
