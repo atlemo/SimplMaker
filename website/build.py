@@ -10,7 +10,7 @@ src/static/ is copied as it is. What ends up in public/ is exactly what gets upl
 (scripts/publish-site.sh), apart from /updates/ and the disk image in /download/, which belong to the release scripts.
 
 Placeholders available in pages and partials:
-    {{min_os}} {{version}} {{github_url}} {{support_email}} {{year}}
+    {{min_os}} {{version}} {{ipad_url}} {{github_url}} {{support_email}} {{year}}
     {{asset:css/style.css}}                  the file's URL with a content hash, so browsers re-fetch changes
     {{clip:name|16/10|Label shown until the video exists}}   a looping video figure
     {{changelog}}                            the release notes from ../release-notes/*.html
@@ -32,6 +32,7 @@ REDIRECTS = {"/pricing/": "/download/", "/refunds/": "/download/", "/terms/": "/
 VARS = {
     "min_os": "macOS 15",
     "version": (REPO / "VERSION").read_text().strip(),
+    "ipad_url": "https://apps.apple.com/app/simplmaker/id6832230388",
     "github_url": "https://github.com/atlemo/SimplMaker",
     "support_email": "support@simplmaker.com",
     "year": "2026",
@@ -289,8 +290,8 @@ def write_llms(pages, docs):
         "",
         "## Key facts", "",
         f"- Product: SimplMaker, version {VARS['version']}, by Atle Mo",
-        "- Platform: macOS 15 or later, Apple Silicon. No Windows, Linux or iPad version.",
-        "- Price: free. No subscription, no account, no license key.",
+        "- Platform: macOS 15 or later, Apple Silicon. There is also an iPad app on the App Store; no Windows or Linux version.",
+        "- Price: the Mac app is free; the iPad app is paid. No subscription, no account, no license key.",
         f"- Source code: {VARS['github_url']}",
         "- Files: parts are plain files on the user's Mac. Imports STEP; exports STEP and STL.",
         "- License: GNU General Public License, version 3 or later. The name and icon are not covered by it.",
