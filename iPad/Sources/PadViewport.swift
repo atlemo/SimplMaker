@@ -219,7 +219,7 @@ struct PadViewport: UIViewRepresentable {
             guard let renderer, view.bounds.width > 1, view.bounds.height > 1 else { return }
             let w = view.bounds.width, h = view.bounds.height
             let top = min(view.safeAreaInsets.top + topBarHeight + toolbar, h * 0.3)
-            let left = min(panels.left, w * 0.45), right = min(panels.right, w * 0.45), bottom = min(panels.bottom, h * 0.3)
+            let left = min(panels.left, w * 0.45), right = min(panels.right, w * 0.45), bottom = min(panels.bottom, h * 0.5)
             renderer.camera.centerShift = SIMD2(Float((left - right) / w), Float((bottom - top) / h))
             renderer.camera.visibleFraction = SIMD2(Float((w - left - right) / w), Float((h - top - bottom) / h))
         }

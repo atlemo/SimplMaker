@@ -29,6 +29,8 @@ struct PadDocumentView: View {
     private var viewer: Bool { horizontalSizeClass == .compact || verticalSizeClass == .compact }
     /// The panels as they were before the viewer mode closed them, to put them back.
     @State private var beforeViewer: (sidebar: Bool, inspector: Bool, timeline: Bool)?
+    /// The list open in the viewer's sheet (see `PadViewerNav`).
+    @State private var viewerSection: PadViewerSection?
     /// The iPhone Duo's vertical bar is there (see `PadDuoBar`): the way back, the workspace switcher, help, settings and share are in it.
     @State private var duoBar = false
     /// The system's vertical bar is there, as the environment says (see `PadDuoBar`).
@@ -187,7 +189,7 @@ struct PadDocumentView: View {
                         .font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         .padding(16).frame(maxWidth: 360)
                         .panelMaterial(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .padding(.bottom, 40)
+                        .padding(.bottom, model.document.parameters.isEmpty ? 40 : 100)  // clear of the viewer's bottom bar
                 }
             }
             .modifier(PadDuoBar(model: model, guide: guide, undoManager: undoManager, viewer: viewer, onClose: onClose, active: $systemBar))
@@ -201,7 +203,23 @@ struct PadDocumentView: View {
             .sheet(isPresented: Binding(get: { viewer && model.renderView && model.showRenderOptions }, set: { model.showRenderOptions = $0 })) {
                 PadRenderSheet(model: model)
             }
-            .onChange(of: model.renderView) { if viewer, model.renderView { model.showRenderOptions = false } }
+            .onChange(of: model.renderView) {
+                if viewer, model.renderView { model.showRenderOptions = false }
+                if model.renderView { viewerSection = nil }
+            }
+            // The viewer's bottom bar: bodies, sketches and parameters, each in a sheet. The Render view has its own bar there.
+            .overlay(alignment: .bottom) {
+                if viewer, !model.renderView, !model.document.features.isEmpty || !model.document.parameters.isEmpty {
+                    PadViewerNav(section: $viewerSection).padding(.bottom, Panel.bottomSafe > 0 ? Panel.bottomSafe : 12)
+                        .ignoresSafeArea()
+                }
+            }
+            .sheet(isPresented: Binding(get: { viewer && viewerSection != nil }, set: { if !$0 { viewerSection = nil } })) {
+                PadViewerSheet(model: model, section: $viewerSection)
+            }
+            // The top bar stays in reach above the low sheet: what it opens (sharing a file, a message) needs the sheet out of the way.
+            .onChange(of: model.exportedFile != nil || model.alert != nil || model.showImageExport) { _, wanted in if wanted { viewerSection = nil } }
+            .onChange(of: viewer) { if !viewer { viewerSection = nil } }
             .modifier(PadDialogs(model: model))
             .modifier(AccentScope(sketching: model.sketchSession != nil))
             .environment(\.completionModel, model)
@@ -274,9 +292,10 @@ struct PadDocumentView: View {
                     highlighted: model.highlighted, orthographic: model.orthographic, visualStyle: model.visualStyle,
                     explodeOffsets: model.explodeOffsets, sketching: model.sketchSession != nil,
                     showGrid: model.hasOwnGridSetting ? model.workspaceShowsGrid : showGrid, showAxes: showAxes && model.sketchSession == nil,
+                    // The viewer's sheet covers the bottom of the picture: the part is centred in what is left above it.
                     panelInsets: (leftInset,
                                   rightInset,
-                                  Panel.bottomInset(timeline: model.showTimeline)),
+                                  viewer && viewerSection != nil ? windowSize.height * PadViewerSection.sheetFraction : Panel.bottomInset(timeline: model.showTimeline)),
                     toolbarHeight: barHeight, topBarHeight: topBarHeight, state: viewState,
                     printPreview: model.printPreview, printLayer: model.printLayer, printNozzle: model.printNozzle,
                     renderSettings: model.renderView ? model.renderSettings : nil,
