@@ -159,7 +159,8 @@ struct PadHome: View {
             if !parts.loaded {
                 Spacer()
             } else if list.isEmpty {
-                ContentUnavailableView(tab == .recents ? "No Recent Parts" : "No Parts on This iPad", systemImage: tab == .recents ? "clock" : "ipad",
+                ContentUnavailableView(tab == .recents ? "No Recent Parts" : "No Parts on This \(UIDevice.current.model)",  // "iPhone" or "iPad"
+                                       systemImage: tab == .recents ? "clock" : UIDevice.current.userInterfaceIdiom == .phone ? "iphone" : "ipad",
                                        description: Text(tab == .recents ? "Parts you open show up here." : "Parts you make here are kept in this list."))
                     .frame(maxHeight: .infinity)
             } else {
