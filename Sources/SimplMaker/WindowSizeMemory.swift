@@ -1,43 +1,85 @@
-// Remembers the size of the document window between launches, and sets how document windows tab.
+// Remembers where the document window was and how big, between launches, and sets how document windows tab.
 // Copyright © 2026 Atle Mo
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
 
 extension Preferences {
+    static let windowFrame = "documentWindowFrame"
+    /// What versions up to 1.3.0 saved: the size only. Read until a frame has been saved.
     static let windowSize = "documentWindowSize"
 
-    /// The last size a document window was left at, if any.
+    /// Where a document window was last left, if known.
+    static var rememberedWindowFrame: NSRect? {
+        guard let s = UserDefaults.standard.string(forKey: windowFrame) else { return nil }
+        let frame = NSRectFromString(s)
+        return isUsable(frame.size) ? frame : nil
+    }
+
     static var rememberedWindowSize: NSSize? {
         guard let s = UserDefaults.standard.string(forKey: windowSize) else { return nil }
         let size = NSSizeFromString(s)
-        return size.width >= 200 && size.height >= 200 ? size : nil
+        return isUsable(size) ? size : nil
     }
 
-    static func rememberWindowSize(_ size: NSSize) {
-        UserDefaults.standard.set(NSStringFromSize(size), forKey: windowSize)
+    static func rememberWindowFrame(_ frame: NSRect) {
+        UserDefaults.standard.set(NSStringFromRect(frame), forKey: windowFrame)
+    }
+
+    private static func isUsable(_ size: NSSize) -> Bool { size.width >= 200 && size.height >= 200 }
+}
+
+/// Where a document window opens when no other one is open.
+enum WindowPlacement {
+    /// `saved` is the frame the last window was left at, `areas` the usable areas of the screens, the main one first.
+    /// The saved frame is passed on as it is while its title bar can still be reached (macOS itself pulls a window that
+    /// hangs off its screen back onto it as it is shown). A window too big for its screen is shrunk to fit. With nothing
+    /// saved, or its screen gone, the window goes in the middle of the main screen, at the saved size or else `size`.
+    static func frame(saved: NSRect?, size: NSSize, areas: [NSRect]) -> NSRect? {
+        guard let main = areas.first else { return nil }
+        if let saved {
+            let titleBar = NSRect(x: saved.minX, y: saved.maxY - 28, width: saved.width, height: 28)
+            let reachable = areas.filter {
+                let shown = $0.intersection(titleBar)
+                return shown.width >= 100 && shown.height >= 14
+            }
+            if let area = reachable.max(by: { overlap($0, saved) < overlap($1, saved) }) {
+                if saved.width <= area.width, saved.height <= area.height { return saved }
+                let fitted = fit(saved.size, in: area)
+                return NSRect(x: min(max(saved.minX, area.minX), area.maxX - fitted.width),
+                              y: min(max(saved.minY, area.minY), area.maxY - fitted.height),
+                              width: fitted.width, height: fitted.height)
+            }
+        }
+        let fitted = fit(saved?.size ?? size, in: main)
+        return NSRect(x: (main.midX - fitted.width / 2).rounded(), y: (main.midY - fitted.height / 2).rounded(),
+                      width: fitted.width, height: fitted.height)
+    }
+
+    private static func fit(_ size: NSSize, in area: NSRect) -> NSSize {
+        NSSize(width: min(size.width, area.width), height: min(size.height, area.height))
+    }
+
+    private static func overlap(_ a: NSRect, _ b: NSRect) -> CGFloat {
+        let shared = a.intersection(b)
+        return shared.width * shared.height
     }
 }
 
-/// Put in a document window's content: opens the window at the size the last one was left at, and
-/// keeps that size up to date as the window is resized.
+/// Put in a document window's content: opens the window where the last one was left, at its size (in the middle of the
+/// screen the first time), and keeps that up to date as the window is moved and resized.
 struct WindowSizeMemory: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Tracker() }
     func updateNSView(_ view: NSView, context: Context) {}
 
     final class Tracker: NSView {
         private var observed = false
+        /// From the start of the change to full screen until the window is back out of it.
+        private var inFullScreen = false
 
         override func viewDidMoveToWindow() {
             guard let window, !observed else { return }
-            if let size = Preferences.rememberedWindowSize, !window.styleMask.contains(.fullScreen) {
-                let visible = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? size
-                let fitted = NSSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
-                var frame = window.frame
-                frame.origin.y += frame.height - fitted.height  // keep the top edge where it is
-                frame.size = fitted
-                window.setFrame(frame, display: true)
-            }
+            place(window)
             observed = true
             OpenParts.opened()
             let number = window.windowNumber
@@ -48,13 +90,42 @@ struct WindowSizeMemory: NSViewRepresentable {
             // Parts open as tabs of one window; the system's tab bar is hidden and our own strip hangs from the title bar (see `WindowChrome`).
             window.tabbingMode = .preferred
             // A standard title bar: the traffic lights and the document's title are the system's. The ribbon floats in the content below.
-            NotificationCenter.default.addObserver(self, selector: #selector(windowResized),
-                                                   name: NSWindow.didEndLiveResizeNotification, object: window)
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+                         NSWindow.willCloseNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: name, object: window)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(willEnterFullScreen),
+                                                   name: NSWindow.willEnterFullScreenNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(didExitFullScreen),
+                                                   name: NSWindow.didExitFullScreenNotification, object: window)
         }
 
-        @objc private func windowResized() {
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            Preferences.rememberWindowSize(window.frame.size)
+        /// Puts a window that is not on screen yet where it belongs. Left alone, it comes up in the screen's bottom left corner.
+        private func place(_ window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            // Another part window is open: the new one takes its frame, as the tab it is about to be (or already is).
+            if let sibling = PartWindows.frontPartWindow(), sibling !== window {
+                if !sibling.styleMask.contains(.fullScreen) { window.setFrame(sibling.frame, display: true) }
+                return
+            }
+            let screens = ([NSScreen.main].compactMap { $0 } + NSScreen.screens).map(\.visibleFrame)
+            if let frame = WindowPlacement.frame(saved: Preferences.rememberedWindowFrame,
+                                                 size: Preferences.rememberedWindowSize ?? window.frame.size, areas: screens) {
+                window.setFrame(frame, display: true)
+            }
+        }
+
+        @objc private func frameChanged() {
+            // Not before the window is shown (what the system does to it then is not the user's choice), nor for a hidden tab.
+            guard let window, window.isVisible, !window.isMiniaturized, !window.inLiveResize,  // a drag is saved when it ends
+                  !inFullScreen, !window.styleMask.contains(.fullScreen) else { return }
+            Preferences.rememberWindowFrame(window.frame)
+        }
+
+        @objc private func willEnterFullScreen() { inFullScreen = true }
+        @objc private func didExitFullScreen() {
+            inFullScreen = false
+            frameChanged()
         }
     }
 }
@@ -106,14 +177,5 @@ struct TitlebarAppearance: NSViewRepresentable {
 
     private static func allSubviews(of view: NSView) -> [NSView] {
         view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
-    }
-}
-
-@MainActor enum WindowControls {
-    /// Puts the window in the exact middle of its screen's usable area (NSWindow.center() sits a little above the middle).
-    static func centre(_ window: NSWindow) {
-        guard let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let origin = NSPoint(x: (area.midX - window.frame.width / 2).rounded(), y: (area.midY - window.frame.height / 2).rounded())
-        if window.frame.origin != origin { window.setFrameOrigin(origin) }
     }
 }

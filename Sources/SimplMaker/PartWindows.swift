@@ -55,13 +55,6 @@ extension Notification.Name {
         StartPageWindows.set(window.windowNumber, isStartPage)
         TabIcons.shared.images[window.windowNumber] = pendingIcon
         installStrip(in: window)
-        // A Start page opens in the middle of the screen it is on. Next turn of the run loop: the window's remembered size is applied
-        // while it is being set up (see `WindowSizeMemory`), and the centre is the centre of that size.
-        if isStartPage {
-            DispatchQueue.main.async { [weak window] in
-                if let window, !window.styleMask.contains(.fullScreen) { WindowControls.centre(window) }
-            }
-        }
         observers.forEach(NotificationCenter.default.removeObserver)
         // The group changes when a window joins or leaves it, and a window's tab group is a different object after that.
         observers = [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification, .startPagesChanged].map {
@@ -218,7 +211,7 @@ enum OpenParts {
     }
 
     /// The front window that is one of the parts' (the Settings window and panels are not).
-    private static func frontPartWindow() -> NSWindow? {
+    static func frontPartWindow() -> NSWindow? {
         // The key or main window, and failing those (the app is not the active one) the frontmost of its windows.
         ([NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows).first {
             $0.isVisible && $0.styleMask.contains(.titled) && $0.tabbingMode == .preferred && $0.tabGroup != nil
