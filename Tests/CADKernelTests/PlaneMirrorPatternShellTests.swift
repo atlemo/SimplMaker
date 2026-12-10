@@ -179,6 +179,136 @@ import simd
         let badResult = Regenerator.regenerate(bad)
         #expect(badResult.errors["s"] != nil, "walls thicker than the block can't be built: \(badResult.body("e")?.volume ?? -1)")
     }
+
+    /// A 2 × 2 × 2 cube standing on the floor with its middle at (0, 0), and a path sketch with the curves `draw` adds.
+    private func cubeAndPath(_ draw: (inout Sketch) -> [EntityID]) -> (doc: CADDocument, curves: [EntityID]) {
+        var cube = Sketch()
+        cube.addRectangle(-1, -1, 1, 1)
+        var path = Sketch()
+        let curves = draw(&path)
+        var d = CADDocument()
+        d.features = [Feature(id: "sk", name: "Sketch1", .sketch(SketchFeature(plane: .xy, sketch: cube))),
+                      Feature(id: "e", name: "Extrude1", .extrude(ExtrudeFeature(sketch: "sk",
+                          profiles: [ProfileRef(curves: [], hintU: 0, hintV: 0)], extent: .distance("2 mm")))),
+                      Feature(id: "path", name: "Path", .sketch(SketchFeature(plane: .xy, sketch: path)))]
+        return (d, curves)
+    }
+
+    private func lineAndCube() -> (doc: CADDocument, curves: [EntityID]) {
+        cubeAndPath { s in
+            let a = s.addPoint(0, 0), corner = s.addPoint(20, 0), b = s.addPoint(20, 20)
+            return [s.addLine(a, corner), s.addLine(corner, b)]
+        }
+    }
+
+    private func patterned(_ doc: CADDocument, _ source: PatternPath.Source, count: String, spacing: String? = nil,
+                           spread: Bool = true, turns: Bool = true) -> RegenResult {
+        var d = doc
+        d.features.append(Feature(id: "p", name: "Pattern1", .pattern(PatternFeature(
+            kind: .linear, bodies: ["e"], count: count, spacing: spacing, operation: .newBody,
+            along: PatternPath(source, spread: spread, turns: turns)))))
+        return Regenerator.regenerate(d)
+    }
+
+    @Test func aPatternFollowsAnOpenPathFromWhereTheOriginalStands() throws {
+        let (doc, curves) = lineAndCube()
+        let r = patterned(doc, .curves(CurveRef(sketch: "path", curves: curves)), count: "3")
+        #expect(r.errors.isEmpty, "\(r.errors)")
+        let box = try #require(r.body("p")?.bounds)
+        // Spread over 40 mm: the corner (20, 0) and the far end (20, 20).
+        #expect(abs(box.min.x - 19) < 1e-6 && abs(box.max.y - 21) < 1e-6 && abs(box.min.y + 1) < 1e-6, "\(box)")
+        #expect(abs(try #require(r.body("p")).volume - 16) < 1e-6)
+
+        let spaced = patterned(doc, .curves(CurveRef(sketch: "path", curves: curves)), count: "3", spacing: "5 mm", spread: false)
+        let near = try #require(spaced.body("p")?.bounds)
+        #expect(abs(near.min.x - 4) < 1e-6 && abs(near.max.x - 11) < 1e-6 && abs(near.max.y - 1) < 1e-6, "\(near)")
+
+        // Drawn the other way round, it still runs away from the original.
+        let (back, line) = cubeAndPath { s in
+            let a = s.addPoint(30, 0), b = s.addPoint(0, 0)
+            return [s.addLine(a, b)]
+        }
+        let reversed = patterned(back, .curves(CurveRef(sketch: "path", curves: line)), count: "4")
+        let end = try #require(reversed.body("p")?.bounds)
+        #expect(abs(end.min.x - 9) < 1e-6 && abs(end.max.x - 31) < 1e-6, "\(end)")
+
+        let tooFar = patterned(doc, .curves(CurveRef(sketch: "path", curves: curves)), count: "10", spacing: "5 mm", spread: false)
+        #expect(tooFar.errors["p"]?.contains("don't fit") == true, "\(tooFar.errors)")
+    }
+
+    @Test func aPatternGoesRoundAClosedPathAndTurnsWithIt() throws {
+        // The cube stands at the circle's rightmost point, 1 mm wide across the path and 3 along it after a stretch.
+        var bar = Sketch()
+        bar.addRectangle(9, -0.5, 11, 0.5)
+        var path = Sketch()
+        let centre = path.addPoint(0, 0)
+        let circle = path.addCircle(center: centre, radius: 10)
+        var d = CADDocument()
+        d.features = [Feature(id: "sk", name: "Sketch1", .sketch(SketchFeature(plane: .xy, sketch: bar))),
+                      Feature(id: "e", name: "Extrude1", .extrude(ExtrudeFeature(sketch: "sk",
+                          profiles: [ProfileRef(curves: [], hintU: 10, hintV: 0)], extent: .distance("2 mm")))),
+                      Feature(id: "path", name: "Path", .sketch(SketchFeature(plane: .xy, sketch: path)))]
+        let source = PatternPath.Source.curves(CurveRef(sketch: "path", curves: [circle]))
+        let turned = patterned(d, source, count: "4")
+        #expect(turned.errors.isEmpty, "\(turned.errors)")
+        let ring = try #require(turned.body("p")?.bounds)
+        // Copies at the top, left and bottom, the 2 mm side pointing outwards each time.
+        #expect(abs(ring.max.y - 11) < 1e-4 && abs(ring.min.y + 11) < 1e-4 && abs(ring.min.x + 11) < 1e-4, "\(ring)")
+
+        let kept = patterned(d, source, count: "4", turns: false)
+        let straight = try #require(kept.body("p")?.bounds)
+        #expect(abs(straight.max.y - 10.5) < 1e-4 && abs(straight.min.x + 11) < 1e-4, "\(straight)")
+    }
+
+    @Test func aPatternCanFollowABodyEdgeAndRepeatACutAlongAPath() throws {
+        var doc = try slotted(nil)
+        // The block's curve ids are made afresh each time, so the edge is looked up in this document.
+        let own = try #require(try run(doc).body("e"))
+        let ownEdge = try #require(try own.faceEdges("e.start").first { (try? own.edgeLine($0).direction).map { abs($0.x) > 0.99 } == true })
+        doc.features.append(Feature(id: "fp", name: "Pattern1", .pattern(PatternFeature(
+            kind: .linear, bodies: [], count: "3", spacing: "6 mm", features: ["slot"],
+            along: PatternPath(.edge(EdgeRef(body: "e", edge: ownEdge)), spread: false)))))
+        let row = try run(doc)
+        #expect(abs(try #require(row.body("e")).volume - 940) < 1e-6, "three slots, 6 mm apart along the edge")
+        #expect(try #require(doc.features.last).references.contains("e"))
+    }
+
+    @Test func aPatternFollowsACurvedEdge() throws {
+        // A plate whose far side is a curve from (0, 20) to (40, 20), and a small cube standing at its start.
+        var plate = Sketch()
+        let a = plate.addPoint(0, 0), b = plate.addPoint(40, 0), c = plate.addPoint(40, 20), d = plate.addPoint(0, 20)
+        _ = [plate.addLine(a, b), plate.addLine(b, c), plate.addLine(d, a)]
+        let h1 = plate.addPoint(30, 35), h2 = plate.addPoint(10, 25)
+        _ = plate.addBezier(start: c, control1: h1, control2: h2, end: d)
+        var doc = try cubeAndPath { _ in [] }.doc
+        doc.features.removeLast()  // the path sketch is not needed
+        doc.features += [
+            Feature(id: "plate", name: "Plate", .sketch(SketchFeature(plane: .xy, sketch: plate))),
+            Feature(id: "pe", name: "Extrude2", .extrude(ExtrudeFeature(sketch: "plate",
+                profiles: [ProfileRef(curves: [], hintU: 20, hintV: 10)], extent: .distance("1 mm")))),
+        ]
+        let built = try run(doc)
+        let body = try #require(built.body("pe"))
+        let curved = try #require(try body.faceEdges("pe.start").first {
+            (try? body.edgeLine($0)) == nil
+        })
+        let r = patterned(doc, .edge(EdgeRef(body: "pe", edge: curved)), count: "3", turns: false)
+        #expect(r.errors.isEmpty, "\(r.errors)")
+        let copies = try #require(r.body("p"))
+        #expect(abs(copies.volume - 16) < 1e-6)
+        // The cube stands at (0, 0), nearest the curve's end at (0, 20): the last copy is moved from there to (40, 20),
+        // the other end, so it lands at (40, 0).
+        let box = try #require(copies.bounds)
+        #expect(abs(box.max.x - 41) < 1e-3 && box.max.y > 3, "\(box)")
+    }
+
+    @Test func aPatternAlongAPathIsSavedAndOldPatternsStayAsTheyWere() throws {
+        let along = PatternFeature(kind: .linear, bodies: ["e"], along: PatternPath(.curves(CurveRef(sketch: "s", curves: ["c"]))))
+        #expect(try JSONDecoder().decode(PatternFeature.self, from: JSONEncoder().encode(along)) == along)
+        let plain = String(decoding: try JSONEncoder().encode(PatternFeature(kind: .linear, bodies: ["e"])), as: UTF8.self)
+        #expect(!plain.contains("along"))
+        #expect(Feature(id: "p", name: "Pattern1", .pattern(along)).references.contains("s"))
+    }
 }
 
 /// Extrudes that go through everything, or up to a face.

@@ -169,17 +169,23 @@ enum AIOperationParser {
                                          operation: try bodyOperation(a, allowed: [.join, .newBody], default: .join), name: try a.string("name"), id: try a.string("id"))
 
         case "create_pattern":
-            try a.rejectUnknown(["document_id", "kind", "bodies", "features", "axis", "count", "spacing", "operation", "name", "id", "expected_revision"], in: tool)
+            try a.rejectUnknown(["document_id", "kind", "bodies", "features", "axis", "path", "path_sketch", "turn", "count", "spacing", "operation", "name", "id", "expected_revision"], in: tool)
             let kindText = try a.string("kind") ?? "linear"
             guard kindText == "linear" || kindText == "circular" else { throw AIError(.invalidArguments, "kind \"\(kindText)\" is not linear or circular.") }
             let patternFeatures = try ids(a, "features")
             if patternFeatures.isEmpty, try ids(a, "bodies").isEmpty {
                 throw AIError(.invalidArguments, "Give bodies (to repeat bodies) or features (to repeat a projection, cut, join or hole).")
             }
+            let patternPathSketch = try a.string("path_sketch")
+            let patternPath = arguments["path"] == nil ? [] : try ids(a, "path").map { $0.contains(":") || patternPathSketch == nil ? $0 : AIEntityRef.curve(sketch: patternPathSketch!, id: $0).string }
+            if patternPath.isEmpty, patternPathSketch != nil || arguments["turn"] != nil {
+                throw AIError(.invalidArguments, "path_sketch and turn go with path.", reason: "Pass path (curve ids or one edge id), or leave them out.")
+            }
             return CreatePatternOperation(circular: kindText == "circular", bodies: try ids(a, "bodies"), features: patternFeatures,
-                                          axis: try a.requiredString("axis", hint: "\"x\", \"y\", \"z\" or a straight edge id."),
+                                          axis: try a.string("axis") ?? "",
                                           count: try a.requiredQuantity("count", kind: .none, hint: "How many bodies in all, the original included, for example 4."),
                                           spacing: try a.quantity("spacing", kind: kindText == "circular" ? .angle : .length),
+                                          path: patternPath, turns: try a.bool("turn") ?? true,
                                           operation: try bodyOperation(a, allowed: [.join, .newBody], default: .join), name: try a.string("name"), id: try a.string("id"))
 
         case "create_combine":

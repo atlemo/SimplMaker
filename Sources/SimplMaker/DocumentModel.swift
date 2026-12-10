@@ -200,6 +200,8 @@ final class DocumentModel {
     var patternFeatures: [FeatureID] = []
     /// The edge or round face picked as the axis or direction.
     var patternAxisPick: PickID?
+    /// Why the last click for the pattern's axis or path was refused (nil: it was a click on what to repeat).
+    var patternMissReason: String?
     /// The Measure tool's last readout, for the picks and the scene it was made for.
     @ObservationIgnored var measureCache: (key: MeasureCacheKey, value: MeasureReadout?)?
     /// The waiting tool's last click was on something it can't use: its prompt says why.
@@ -2788,7 +2790,7 @@ final class DocumentModel {
             unmoved.offset = "0 mm"
             guard let start = try? Regenerator.plane(unmoved, result) else { return nil }
             return handle("Offset", start.origin, start.normal, pf.offset, negative: true)
-        case .pattern(let pf) where pf.kind == .linear:
+        case .pattern(let pf) where pf.kind == .linear && pf.along == nil:
             // From the middle of the bodies to where the first copy's middle lands.
             let bodies = Array((result.featureInputs[id] ?? [:]).values)
             guard let center = Regenerator.center(of: bodies), let axis = try? Regenerator.line(pf.axis, result) else { return nil }

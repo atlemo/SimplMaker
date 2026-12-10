@@ -1491,9 +1491,10 @@ struct PatternInspector: View {
         FeatureEdit(model: model, id: id, get: { if case .pattern(let p) = $0 { p } else { nil } }, wrap: { .pattern($0) })
     }
 
-    /// X, Y, Z, or the picked edge.
+    /// X, Y, Z, or the picked edge, face or path.
     private var axisChoice: Binding<String> {
         Binding(get: {
+            if pattern.along != nil { return "Path" }
             switch pattern.axis {
             case .x: return "X"
             case .y: return "Y"
@@ -1507,23 +1508,52 @@ struct PatternInspector: View {
                 case "X": p.axis = .x
                 case "Y": p.axis = .y
                 case "Z": p.axis = .z
-                default: break
+                default: return
                 }
+                p.along = nil
             }
+        })
+    }
+
+    private func pathName(_ path: PatternPath) -> String {
+        switch path.source {
+        case .curves(let c): return "Along \(model.featureName(c.sketch))"
+        case .edge(let e): return "Along edge \(e.edge)"
+        }
+    }
+
+    /// Follows the path; how the copies sit on it is kept when there already was one.
+    private func follow(_ path: PatternPath) {
+        edit.update("Change Direction") { p in
+            if p.kind == .circular { p.kind = .linear; p.spacing = "20 mm" }
+            p.along = PatternPath(path.source, spread: p.along?.spread ?? true, turns: p.along?.turns ?? true)
+        }
+        model.clearSelection()
+    }
+
+    private func flag(_ key: WritableKeyPath<PatternPath, Bool>, _ title: String) -> Binding<Bool> {
+        Binding(get: { pattern.along?[keyPath: key] ?? true }, set: { v in
+            edit.update(title) { $0.along?[keyPath: key] = v }
         })
     }
 
     var body: some View {
         Section("Pattern") {
-            SegmentedPicker(selection: Binding(get: { pattern.kind }, set: { k in
-                edit.update("Change Pattern") { p in
-                    guard p.kind != k else { return }
-                    p.kind = k
-                    p.spacing = k == .linear ? "20 mm" : "360 deg"
-                }
-            })) { $0.rawValue }
+            if pattern.along == nil {
+                SegmentedPicker(selection: Binding(get: { pattern.kind }, set: { k in
+                    edit.update("Change Pattern") { p in
+                        guard p.kind != k else { return }
+                        p.kind = k
+                        p.spacing = k == .linear ? "20 mm" : "360 deg"
+                    }
+                })) { $0.rawValue }
+            }
             edit.row("Count", pattern.count, "Edit Count") { $0.count = $1 }
-            if pattern.kind == .linear {
+            if let along = pattern.along {
+                Toggle("Spread over the whole path", isOn: flag(\.spread, "Change Spacing"))
+                if !along.spread { edit.row("Spacing", pattern.spacing, "Edit Spacing") { $0.spacing = $1 } }
+                Toggle("Turn copies with the path", isOn: flag(\.turns, "Change Orientation"))
+            } else if pattern.kind == .linear {
                 edit.row("Spacing", pattern.spacing, "Edit Spacing") { $0.spacing = $1 }
             } else {
                 edit.row("Angle", pattern.spacing, "Edit Angle") { $0.spacing = $1 }
@@ -1532,23 +1562,36 @@ struct PatternInspector: View {
                 Text("X axis").tag("X")
                 Text("Y axis").tag("Y")
                 Text("Z axis").tag("Z")
-                if case .edge(let e) = pattern.axis { Text("Edge \(e.edge)").tag("Edge") }
-                if case .cylinder = pattern.axis { Text("Face axis").tag("Cylinder") }
-            }
-            if model.selection.count == 1, let pick = model.selection.first, let ref = model.cylinderFaceRef(pick) {
-                Button("Use the Selected Round or Flat Face as the Axis") {
-                    edit.update("Change Direction") { $0.axis = .cylinder(ref) }
-                    model.clearSelection()
+                if let along = pattern.along {
+                    Text(pathName(along)).tag("Path")
+                } else {
+                    if case .edge(let e) = pattern.axis { Text("Edge \(e.edge)").tag("Edge") }
+                    if case .cylinder = pattern.axis { Text("Face axis").tag("Cylinder") }
                 }
             }
-            if model.selectedEdgeCount == 1, let pick = model.selection.first(where: \.isEdge),
-               let m = model.meshes[safe: pick.body], let name = model.name(of: pick) {
-                Button(pattern.kind == .circular ? "Use the Selected Edge (Straight, or Round to Go Round It)" : "Use the Selected Edge") {
-                    edit.update("Change Direction") { $0.axis = .edge(EdgeRef(body: m.id, edge: name)) }
-                    model.clearSelection()
+            if model.selection.count == 1, let pick = model.selection.first {
+                if let ref = model.cylinderFaceRef(pick) {
+                    Button("Use the Selected Round or Flat Face as the Axis") {
+                        edit.update("Change Direction") { p in p.axis = .cylinder(ref); p.along = nil }
+                        model.clearSelection()
+                    }
+                }
+                if pick.isEdge, !pick.isWholeBody, let guide = model.patternGuide(for: pick), guide.along == nil {
+                    Button(guide.kind == .circular ? "Use the Selected Edge's Axis" : "Use the Selected Edge") {
+                        edit.update("Change Direction") { p in p.axis = guide.axis; p.along = nil }
+                        model.clearSelection()
+                    }
+                }
+                // Straight edges are directions already; anything else with a length can be followed.
+                if pick.isEdge || pick.kind == .sketchCurve || pick.kind == .region, model.straightEdgeRef(pick) == nil,
+                   let path = model.patternPath(for: pick) {
+                    Button("Follow the Selected \(pick.isEdge ? "Edge" : pick.kind == .region ? "Profile's Outline" : "Curve")") {
+                        follow(path)
+                    }
                 }
             }
-            Text(pattern.kind == .linear ? "Count includes the original." : "Count includes the original; 360° spreads them all the way round.")
+            Text(pattern.along != nil ? "Count includes the original, which stays put; the copies follow the path from beside it."
+                 : pattern.kind == .linear ? "Count includes the original." : "Count includes the original; 360° spreads them all the way round.")
                 .font(.caption).foregroundStyle(.secondary)
             if let features = pattern.features {
                 // Every copy goes in the way the original did, so there is no operation to choose.

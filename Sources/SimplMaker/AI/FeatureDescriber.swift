@@ -184,15 +184,23 @@ struct FeatureDescriber {
         case .pattern(let f):
             out["kind"] = .text(f.kind.rawValue.lowercased()); out["bodies"] = .list(f.bodies)
             if let features = f.features { out["features"] = .list(features) }
-            switch f.axis {
-            case .x: out["axis"] = .text("x")
-            case .y: out["axis"] = .text("y")
-            case .z: out["axis"] = .text("z")
-            case .edge(let e): out["axis"] = .text(AIEntityRef.edge(e).string)
-            case .cylinder(let face): out["axis"] = .text(AIEntityRef.face(face).string)
+            if let along = f.along {
+                switch along.source {
+                case .curves(let c): out["path"] = .list(c.curves.map { AIEntityRef.curve(sketch: c.sketch, id: $0).string })
+                case .edge(let e): out["path"] = .list([AIEntityRef.edge(e).string])
+                }
+                out["turn"] = .flag(along.turns); out["spread"] = .flag(along.spread)
+            } else {
+                switch f.axis {
+                case .x: out["axis"] = .text("x")
+                case .y: out["axis"] = .text("y")
+                case .z: out["axis"] = .text("z")
+                case .edge(let e): out["axis"] = .text(AIEntityRef.edge(e).string)
+                case .cylinder(let face): out["axis"] = .text(AIEntityRef.face(face).string)
+                }
             }
             out["count"] = number(f.count)
-            out["spacing"] = f.kind == .linear ? length(f.spacing) : angle(f.spacing)
+            if f.along?.spread != true { out["spacing"] = f.kind == .linear ? length(f.spacing) : angle(f.spacing) }
             operation(f.operation)
         case .shell(let f):
             out["body"] = .text(f.body); out["open_faces"] = faces(f.faces)

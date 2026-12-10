@@ -144,7 +144,7 @@ enum DesignTool: String, CaseIterable, Identifiable, Sendable {
         case .planeAtAngle: return "a construction plane turned by an angle from a plane or flat face, about an axis or an edge, for sloped sketches like an angled bracket"
         case .planeAlongPath: return "a construction plane square to a sketch curve, which you slide along it to a spot on the path (for a profile to sweep, or sections to loft)"
         case .mirror: return "copy bodies across a plane, or along an axis or a straight edge"
-        case .pattern: return "copy bodies in a row or around an axis"
+        case .pattern: return "copy bodies in a row, around an axis or along a path"
         case .shell: return "hollow a body, leaving the picked faces open"
         case .draft: return "lean the picked faces over by a draft angle, so a mould can let go of the part"
         case .canvas: return "place a reference image on a plane or flat face, to trace over; its opacity is adjustable"
@@ -205,7 +205,7 @@ enum DesignTool: String, CaseIterable, Identifiable, Sendable {
         case .planeAlongPath: return kind == .sketchCurve
         case .planeAtAngle: return kind == .plane || kind == .face || kind == .edge
         case .mirror: return kind == .face || kind == .edge || kind == .plane  // bodies, then the plane
-        case .pattern: return kind == .face || kind == .edge  // bodies (faces), and a straight edge for the direction
+        case .pattern: return kind == .face || kind == .edge || kind == .region || kind == .sketchCurve  // bodies (faces); the rest: the direction, axis or path
         case .shell: return kind == .face  // the faces to leave open
         case .draft: return kind == .face  // the faces to lean
         case .project: return kind == .region || kind == .face  // the profiles, and the faces they land on
@@ -401,20 +401,19 @@ extension DocumentModel {
                 : "Click more bodies, then the plane to mirror across, or a straight edge to mirror along (\(pickedBodies.count) picked)"
         case .pattern:
             if toolMissed {
-                return patternChoosingAxis ? "That isn't an axis · click a round or flat face, a circular edge or a straight edge"
-                                           : "That wasn't made by a projection, cut, join or hole · pick one of those, or switch to Bodies"
+                return patternMissReason ?? "That wasn't made by a projection, cut, join or hole · pick one of those, or switch to Bodies"
             }
-            let axis = patternAxisPick == nil ? "" : " · axis picked"
+            let axis = patternAxisPick == nil ? "" : " · picked"
             if patternChoosingAxis {
-                return "Click the axis: a round face, a flat face (goes round its middle), a circular edge (goes round it) or a straight edge (goes along it) · the pattern is made as soon as you pick it"
+                return "Click a round or flat face or a circular edge to go round, a straight edge to go along, or a curve or profile to follow · the pattern is made as soon as you pick it"
             }
             if patternSource == .features {
                 let n = patternFeatures.count
                 return n == 0 ? "Click the projection, cut or hole to repeat, on the model or in the timeline"
-                    : "Click more features, then pick the axis, which makes the pattern · Return makes a row along X (\(n) picked)"
+                    : "Click more features, then pick the axis or path, which makes the pattern · Return makes a row along X (\(n) picked)"
             }
             let n = faceBodies.count
-            return n == 0 ? "Click the bodies to copy" : "Click more bodies, then pick the axis (a round face or an edge), which makes the pattern · Return makes a row along X (\(n) picked)\(axis)"
+            return n == 0 ? "Click the bodies to copy" : "Click more bodies, then pick the axis or path (a round face, edge, curve or profile), which makes the pattern · Return makes a row along X (\(n) picked)\(axis)"
         case .measure: return measurePrompt()
         case .sectionAnalysis: return sectionPrompt
         case .project:
@@ -564,20 +563,25 @@ extension DocumentModel {
             add(Feature(name: document.nextName("Mirror"), .mirror(MirrorFeature(bodies: bodies, plane: plane))))
         case .pattern:
             guard !waiting else { return false }
-            let picked = (patternAxisPick ?? selection.first(where: \.isEdge)).flatMap { patternAxisAndKind(for: $0) }
+            let picked = (patternAxisPick ?? selection.first(where: { $0.isEdge || $0.kind == .sketchCurve || $0.kind == .region }))
+                .flatMap { patternGuide(for: $0) }
             let kind = picked?.kind ?? .linear
             let axis = picked?.axis ?? .x
+            let along = picked?.along
+            // A closed path takes four copies, like going all the way round.
+            let round = kind == .circular || along.flatMap { p in result.flatMap { try? PatternTrack(p.source, $0) } }?.closed == true
+            let count = round ? "4" : "3"
             switch patternSource {
             case .bodies:
                 let bodies = faceBodies
                 guard !bodies.isEmpty else { return false }
                 add(Feature(name: document.nextName("Pattern"), .pattern(PatternFeature(
-                    kind: kind, bodies: bodies, axis: axis, count: kind == .circular ? "4" : "3"))))
+                    kind: kind, bodies: bodies, axis: axis, count: count, along: along))))
             case .features:
                 let features = patternFeatures.filter(canRepeat)
                 guard !features.isEmpty else { return false }
                 add(Feature(name: document.nextName("Pattern"), .pattern(PatternFeature(
-                    kind: kind, bodies: [], axis: axis, count: kind == .circular ? "4" : "3", features: features))))
+                    kind: kind, bodies: [], axis: axis, count: count, features: features, along: along))))
             }
         case .shell:
             let faces = selection.compactMap { faceRef($0) }
@@ -1028,23 +1032,49 @@ extension DocumentModel {
         return ref
     }
 
-    /// What a pick gives a pattern as its axis, and the kind that suits it: a straight edge is a direction for a row;
-    /// a circular edge or a round face is an axis to go round.
-    func patternAxisAndKind(for pick: PickID) -> (axis: PatternAxis, kind: PatternKind)? {
-        if let edge = straightEdgeRef(pick) { return (.edge(edge), .linear) }
-        if pick.isEdge, let m = meshes[safe: pick.body], let name = self.name(of: pick), let body = result?.body(m.id),
-           (try? body.edgeCircle(name)) != nil {
-            return (.edge(EdgeRef(body: m.id, edge: name)), .circular)
+    /// What a pick gives a pattern to go by, and the kind that suits it: a straight edge is a direction for a row;
+    /// a circular edge or a round face is an axis to go round; any other edge, a sketch curve (with those joined to
+    /// it) or a profile's outline is a path to follow.
+    func patternGuide(for pick: PickID) -> (axis: PatternAxis, kind: PatternKind, along: PatternPath?)? {
+        if let edge = straightEdgeRef(pick) { return (.edge(edge), .linear, nil) }
+        if pick.isEdge, let edge = edgeRef(of: pick), let body = result?.body(edge.body),
+           (try? body.edgeCircle(edge.edge)) != nil {
+            return (.edge(edge), .circular, nil)
         }
-        if let face = cylinderFaceRef(pick) { return (.cylinder(face), .circular) }
+        if let face = cylinderFaceRef(pick) { return (.cylinder(face), .circular, nil) }
+        if let path = patternPath(for: pick) { return (.x, .linear, path) }
         return nil
     }
+
+    /// The pick as a path to follow, if it is one: an edge, sketch curves that make one chain, or a profile's outline.
+    func patternPath(for pick: PickID) -> PatternPath? {
+        guard let source = patternPathSource(pick), let result, (try? PatternTrack(source, result)) != nil else { return nil }
+        return PatternPath(source)
+    }
+
+    private func patternPathSource(_ pick: PickID) -> PatternPath.Source? {
+        if pick.isEdge, !pick.isWholeBody, let edge = edgeRef(of: pick) { return .edge(edge) }
+        if let curve = curve(of: pick), let ref = pathRef([curve]) { return .curves(ref) }
+        if let profile = profile(of: pick) { return .curves(CurveRef(sketch: profile.sketch, curves: profile.ref.curves)) }
+        return nil
+    }
+
+    /// Why a curve or profile that was clicked can't be followed.
+    private func patternPathProblem(_ pick: PickID) -> String? {
+        guard pick.kind == .sketchCurve || pick.kind == .region, let source = patternPathSource(pick), let result else { return nil }
+        do { _ = try PatternTrack(source, result); return nil }
+        catch { return pick.kind == .region ? "That outline isn't one loop · click one of its curves instead" : "That can't be a path: \(error)" }
+    }
+
+    /// Whether the pick can only mean where the copies go, never what to copy.
+    private func isPatternGuide(_ pick: PickID) -> Bool { pick.isEdge || pick.kind == .sketchCurve || pick.kind == .region }
 
     func resetPatternPicks() {
         patternSource = .bodies
         patternChoosingAxis = false
         patternFeatures = []
         patternAxisPick = nil
+        patternMissReason = nil
     }
 
     func setPatternSource(_ source: PatternSource) {
@@ -1068,12 +1098,17 @@ extension DocumentModel {
         overlayRevision += 1
     }
 
-    /// A click while the Pattern tool waits: an edge is always an axis; a face is an axis while the axis is being chosen,
+    /// A click while the Pattern tool waits: an edge, sketch curve or profile is always the direction, axis or path; a face is an axis while the axis is being chosen,
     /// else a body (Bodies) or the feature that made it (Features).
     func patternClick(_ pick: PickID) {
         toolMissed = false
-        if pick.isEdge || patternChoosingAxis {
-            guard !pick.isWholeBody, patternAxisAndKind(for: pick) != nil else { toolMissed = true; return }
+        patternMissReason = nil
+        if isPatternGuide(pick) || patternChoosingAxis {
+            guard !pick.isWholeBody, patternGuide(for: pick) != nil else {
+                toolMissed = true
+                patternMissReason = patternPathProblem(pick) ?? "That can't guide the copies · click an edge, a round or flat face, a sketch curve or a profile"
+                return
+            }
             patternAxisPick = patternAxisPick == pick ? nil : pick
             return
         }

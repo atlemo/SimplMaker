@@ -258,6 +258,10 @@ struct CreatePatternOperation: AIOperation {
     let count: String
     /// A distance between copies (linear), or the angle they are spread over (circular, default 360).
     let spacing: String?
+    /// Curve ids of one sketch, or one edge id: the copies follow this instead of `axis` (which is then empty).
+    var path: [String] = []
+    /// With a path: whether the copies turn as it does.
+    var turns = true
     let operation: BodyOperation
     let name: String?
     let id: String?
@@ -287,8 +291,27 @@ struct CreatePatternOperation: AIOperation {
         guard n.rounded() == n, n >= 2, n <= 500 else {
             throw AIError(.invalidValue, "count must be a whole number from 2 to 500 (it includes the original); \"\(count)\" comes to \(AIValues.number(n)).")
         }
+        var along: PatternPath?
+        if !path.isEmpty {
+            guard axis.isEmpty else { throw AIError(.invalidArguments, "Give axis or path, not both.", reason: "axis puts the copies in a straight row or round; path makes them follow a curve.") }
+            guard !circular else { throw AIError(.invalidArguments, "A pattern along a path is not circular.", reason: "Leave kind out. To go round, give an axis; a circle as the path does the same.") }
+            let source: PatternPath.Source
+            if path.count == 1, case .edge(let ref)? = AIEntityRef(path[0]) {
+                let body = try AIChecks.body(ref.body, field: "path", context)
+                guard body.hasEdge(ref.edge) else { throw AIError(.invalidArguments, "\"\(path[0])\" is not an edge of \(ref.body).", reason: "get_body lists the edges.") }
+                source = .edge(ref)
+            } else {
+                let (sketch, curves) = try AIChecks.curves(path, field: "path", context)
+                source = .curves(CurveRef(sketch: sketch, curves: curves))
+            }
+            do { _ = try PatternTrack(source, context.built) }
+            catch { throw AIError(.invalidArguments, "That cannot be a path: \(error).", reason: "Give curves that join end to end, one circle or ellipse, or one edge.") }
+            along = PatternPath(source, spread: spacing == nil, turns: turns)
+        } else if axis.isEmpty {
+            throw AIError(.invalidArguments, "Give an axis (\"x\", \"y\", \"z\", an edge id or a face id) or a path.")
+        }
         let patternAxis: PatternAxis
-        switch axis.lowercased() {
+        switch along == nil ? axis.lowercased() : "x" {
         case "x": patternAxis = .x
         case "y": patternAxis = .y
         case "z": patternAxis = .z
@@ -315,6 +338,8 @@ struct CreatePatternOperation: AIOperation {
         if circular {
             spacingText = spacing ?? "360 deg"
             _ = try AIValues.evaluate(spacingText, kind: .angle, field: "spacing", positive: true, values: context.values)
+        } else if along != nil, spacing == nil {
+            spacingText = "20 mm"  // not used while the copies are spread over the path
         } else {
             guard let spacing else {
                 throw AIError(.invalidArguments, "spacing is required for a linear pattern: the distance between copies.", reason: "A number in mm, for example 20.")
@@ -327,8 +352,9 @@ struct CreatePatternOperation: AIOperation {
         doc.addFeature(Feature(id: featureID, name: featureName,
                                .pattern(PatternFeature(kind: circular ? .circular : .linear, bodies: bodies, axis: patternAxis, count: count,
                                                        spacing: spacingText, operation: operation,
-                                                       features: features.isEmpty ? nil : features))))
-        let shape = circular ? "around the \(axis) axis through the origin over \(spacingText)" : "along \(axis), \(spacingText) apart"
+                                                       features: features.isEmpty ? nil : features, along: along))))
+        let shape = along.map { "along the path \(path.joined(separator: ", ")), \($0.spread ? "spread over it" : "\(spacingText) apart")" }
+            ?? (circular ? "around the \(axis) axis through the origin over \(spacingText)" : "along \(axis), \(spacingText) apart")
         if !features.isEmpty {
             return OperationOutcome(featureID: featureID,
                                     message: "Created \(featureName): \(Int(n)) copies of \(features.joined(separator: ", ")) (the original included) \(shape); each copy goes in the same way as the original (same cut or join, same bodies).")

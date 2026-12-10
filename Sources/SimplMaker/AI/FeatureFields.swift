@@ -141,12 +141,15 @@ enum FeatureFields {
                               read: { if case .revolve(let x) = $0 { return x.angle } else { return nil } },
                               write: { kind, text in if case .revolve(var x) = kind { x.angle = text; kind = .revolve(x) } })]
         case .pattern(let p):
-            return [FieldSpec(name: "count", unit: .none, positive: true,
+            var out = [FieldSpec(name: "count", unit: .none, positive: true,
                               read: { if case .pattern(let x) = $0 { return x.count } else { return nil } },
-                              write: { kind, text in if case .pattern(var x) = kind { x.count = text; kind = .pattern(x) } }),
-                    FieldSpec(name: "spacing", unit: p.kind == .linear ? .length : .angle, positive: true,
+                              write: { kind, text in if case .pattern(var x) = kind { x.count = text; kind = .pattern(x) } })]
+            if p.along?.spread != true {
+                out.append(FieldSpec(name: "spacing", unit: p.kind == .linear ? .length : .angle, positive: true,
                               read: { if case .pattern(let x) = $0 { return x.spacing } else { return nil } },
-                              write: { kind, text in if case .pattern(var x) = kind { x.spacing = text; kind = .pattern(x) } })]
+                              write: { kind, text in if case .pattern(var x) = kind { x.spacing = text; kind = .pattern(x) } }))
+            }
+            return out
         case .thread(let t):
             var out: [FieldSpec] = []
             if t.length != nil {

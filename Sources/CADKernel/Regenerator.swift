@@ -531,39 +531,21 @@ public enum Regenerator {
     }
 
     static func pattern(_ f: PatternFeature, _ feature: Feature, _ r: inout RegenResult) throws {
-        let p = r.parameters
-        let n = Int(try p.value(of: f.count, kind: .none).rounded())
+        let n = Int(try r.parameters.value(of: f.count, kind: .none).rounded())
         guard n >= 1, n <= 500 else { throw KernelError(message: "the number of copies must be between 1 and 500") }
-        let axis = try line(f.axis, r)
-        if let sources = f.features { try patternFeatures(f, sources, n: n, axis: axis, feature, &r); return }
+        if let sources = f.features { try patternFeatures(f, sources, n: n, feature, &r); return }
         let indices = try transformInputs(f.bodies, feature, &r)
-        var copies: [(Int, KBody)] = []
-        if f.kind == .linear {
-            let spacing = try p.value(of: f.spacing, kind: .length)
-            for k in 1..<max(n, 1) {
-                for i in indices {
-                    copies.append((i, try r.bodies[i].body.translatedCopy(axis.direction * spacing * Double(k), prefix: "\(feature.id).\(k).")))
-                }
-            }
-        } else {
-            let total = try p.value(of: f.spacing, kind: .angle)
-            // All the way round: n equal steps; less: the last copy lands at the end of the angle.
-            let step = abs(abs(total) - 2 * .pi) < 1e-9 ? total / Double(n) : total / Double(max(n - 1, 1))
-            for k in 1..<max(n, 1) {
-                for i in indices {
-                    copies.append((i, try r.bodies[i].body.rotatedCopy(about: axis.origin, axis: axis.direction, angle: step * Double(k),
-                                                                        prefix: "\(feature.id).\(k).")))
-                }
-            }
+        let moves = try patternMoves(f, n: n, of: indices.map { r.bodies[$0].body }, r)
+        var copies: [(index: Int, copy: KBody)] = []
+        for (k, move) in zip(1..., moves) {
+            for i in indices { copies.append((i, try move(r.bodies[i].body, "\(feature.id).\(k)."))) }
         }
-        try place(copies.map { (index: $0.0, copy: $0.1) }, f.operation, feature, &r)
+        try place(copies, f.operation, feature, &r)
     }
 
     /// Repeats features: for every copy, the tool solid each source feature combined into the model is moved or turned
     /// like a body would be, and goes in the same way (cut, join or intersect, into the same bodies).
-    static func patternFeatures(_ f: PatternFeature, _ sources: [FeatureID], n: Int, axis: (origin: SIMD3<Double>, direction: SIMD3<Double>),
-                                _ feature: Feature, _ r: inout RegenResult) throws {
-        let p = r.parameters
+    static func patternFeatures(_ f: PatternFeature, _ sources: [FeatureID], n: Int, _ feature: Feature, _ r: inout RegenResult) throws {
         guard !sources.isEmpty else { throw KernelError(message: "no feature to repeat") }
         var records: [(id: FeatureID, record: ToolRecord)] = []
         for id in sources {
@@ -573,23 +555,77 @@ public enum Regenerator {
             }
             records.append((id, record))
         }
-        var offsets: [Double] = []  // a distance (linear) or an angle (circular) for each copy
-        if f.kind == .linear {
-            let spacing = try p.value(of: f.spacing, kind: .length)
-            offsets = (1..<max(n, 1)).map { spacing * Double($0) }
-        } else {
-            let total = try p.value(of: f.spacing, kind: .angle)
-            let step = abs(abs(total) - 2 * .pi) < 1e-9 ? total / Double(n) : total / Double(max(n - 1, 1))
-            offsets = (1..<max(n, 1)).map { step * Double($0) }
-        }
-        for (k, offset) in zip(1..., offsets) {
+        let moves = try patternMoves(f, n: n, of: records.map(\.record.tool), r)
+        for (k, move) in zip(1..., moves) {
             for (id, record) in records {
-                let prefix = "\(feature.id).\(id).\(k)."
-                let copy = f.kind == .linear
-                    ? try record.tool.translatedCopy(axis.direction * offset, prefix: prefix)
-                    : try record.tool.rotatedCopy(about: axis.origin, axis: axis.direction, angle: offset, prefix: prefix)
+                let copy = try move(record.tool, "\(feature.id).\(id).\(k).")
                 try combine(copy, record.operation, targets: record.targets, feature, &r)
             }
+        }
+    }
+
+    /// Makes one copy of a body, its face names prefixed.
+    typealias PatternMove = (_ body: KBody, _ prefix: String) throws -> KBody
+
+    /// One move for each copy after the original (copies 1 ..< n). `sources` are what is being repeated: a path
+    /// needs to know where they stand.
+    static func patternMoves(_ f: PatternFeature, n: Int, of sources: [KBody], _ r: RegenResult) throws -> [PatternMove] {
+        let p = r.parameters
+        let copies = 1..<max(n, 1)
+        if let along = f.along { return try pathMoves(along, f.spacing, n: n, of: sources, r) }
+        let axis = try line(f.axis, r)
+        if f.kind == .linear {
+            let spacing = try p.value(of: f.spacing, kind: .length)
+            return copies.map { k in { try $0.translatedCopy(axis.direction * spacing * Double(k), prefix: $1) } }
+        }
+        let total = try p.value(of: f.spacing, kind: .angle)
+        // All the way round: n equal steps; less: the last copy lands at the end of the angle.
+        let step = abs(abs(total) - 2 * .pi) < 1e-9 ? total / Double(n) : total / Double(max(n - 1, 1))
+        return copies.map { k in { try $0.rotatedCopy(about: axis.origin, axis: axis.direction, angle: step * Double(k), prefix: $1) } }
+    }
+
+    /// Copies following a path. The original stays where it is and counts as standing at the point of the path nearest
+    /// to it; each copy is moved by how far the path has gone from there (and turned as much as it has turned), so
+    /// whatever offset the original has from the path, its copies have too.
+    static func pathMoves(_ along: PatternPath, _ spacingText: String, n: Int, of sources: [KBody],
+                          _ r: RegenResult) throws -> [PatternMove] {
+        guard n > 1 else { return [] }
+        var track = try PatternTrack(along.source, r)
+        guard let middle = center(of: sources) else { throw KernelError(message: "there is nothing to repeat") }
+        var start = track.distance(nearest: middle)
+        // An open path runs away from the original: towards whichever end is farther.
+        if !track.closed, start > track.length / 2 { track.reversed = true; start = track.length - start }
+        let step: Double
+        if along.spread {
+            step = track.closed ? track.length / Double(n) : (track.length - start) / Double(n - 1)
+        } else {
+            step = try r.parameters.value(of: spacingText, kind: .length)
+            let last = start + step * Double(n - 1)
+            let fits = track.closed ? abs(step) * Double(n - 1) < track.length - 1e-6 : last > -1e-6 && last < track.length + 1e-6
+            guard fits else {
+                throw KernelError(message: "The copies don't fit on the path: use fewer, set them closer, or spread them over the path.")
+            }
+        }
+        guard abs(step) > 1e-6 else { throw KernelError(message: "There is no room on the path for the copies.") }
+        let origin = track.at(start)
+        var turn = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+        var tangent = origin.tangent, here = start
+        return (1..<n).map { k in
+            // The turn is carried along the path in small steps, so a path in space does not twist the copies.
+            let to = start + step * Double(k)
+            let steps = 64
+            for i in 1...steps {
+                let next = track.at(here + (to - here) * Double(i) / Double(steps)).tangent
+                turn = simd_quatd(from: tangent, to: next) * turn
+                tangent = next
+            }
+            here = to
+            let offset = track.at(to).point - origin.point
+            let rotation = turn.normalized
+            let sine = simd_length(rotation.imag)
+            guard along.turns, sine > 1e-9 else { return { try $0.translatedCopy(offset, prefix: $1) } }
+            let axis = rotation.imag / sine, angle = 2 * atan2(sine, rotation.real)
+            return { try $0.rotatedCopy(about: origin.point, axis: axis, angle: angle, prefix: $1).translatedCopy(offset, prefix: "") }
         }
     }
 

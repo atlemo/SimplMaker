@@ -590,6 +590,23 @@ public enum PatternKind: String, Codable, Hashable, Sendable, CaseIterable {
     case linear = "Linear", circular = "Circular"
 }
 
+/// A curve a pattern's copies follow, instead of going straight: sketch curves joined end to end, or a body's edge.
+public struct PatternPath: Codable, Hashable, Sendable {
+    public enum Source: Codable, Hashable, Sendable {
+        case curves(CurveRef)
+        case edge(EdgeRef)
+    }
+    public var source: Source
+    /// True: the copies share out the path (to its far end, or all the way round a closed one).
+    /// False: they stand `spacing` apart, measured along it.
+    public var spread: Bool
+    /// True: each copy turns as the path does. False: copies keep the original's orientation.
+    public var turns: Bool
+    public init(_ source: Source, spread: Bool = true, turns: Bool = true) {
+        self.source = source; self.spread = spread; self.turns = turns
+    }
+}
+
 /// Copies bodies in a row (linear: `spacing` apart along `axis`) or around an axis (circular:
 /// spread over `spacing` degrees, 360 = all the way round). `count` includes the original.
 ///
@@ -605,8 +622,11 @@ public struct PatternFeature: Codable, Hashable, Sendable {
     public var operation: BodyOperation
     /// The features to repeat (nil = repeat `bodies`). Files from before feature patterns existed have none.
     public var features: [FeatureID]?
+    /// Copies follow this path (the kind is linear then, and `axis` is not used). Nil = straight or around.
+    public var along: PatternPath?
     public init(kind: PatternKind, bodies: [FeatureID], axis: PatternAxis = .x, count: String = "3",
-                spacing: String? = nil, operation: BodyOperation = .join, features: [FeatureID]? = nil) {
+                spacing: String? = nil, operation: BodyOperation = .join, features: [FeatureID]? = nil, along: PatternPath? = nil) {
+        self.along = along
         self.kind = kind; self.bodies = bodies; self.axis = axis; self.count = count
         self.spacing = spacing ?? (kind == .linear ? "20 mm" : "360 deg"); self.operation = operation
         self.features = features

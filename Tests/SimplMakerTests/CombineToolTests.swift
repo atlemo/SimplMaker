@@ -263,6 +263,63 @@ import simd
         return model
     }
 
+    @Test func thePatternToolFollowsAClickedSketchCurve() async throws {
+        var cube = Sketch()
+        cube.addRectangle(-1, -1, 1, 1)
+        var path = Sketch()
+        let a = path.addPoint(0, 0), b = path.addPoint(20, 0)
+        _ = path.addLine(a, b)
+        var d = CADDocument()
+        d.features = [
+            Feature(id: "sk", name: "Sketch1", .sketch(SketchFeature(plane: .xy, sketch: cube))),
+            Feature(id: "c", name: "Extrude1", .extrude(ExtrudeFeature(sketch: "sk",
+                profiles: [ProfileRef(curves: [], hintU: 0, hintV: 0)], extent: .distance("2 mm")))),
+            Feature(id: "path", name: "Path", .sketch(SketchFeature(plane: .xy, sketch: path))),
+        ]
+        let model = DocumentModel(document: d)
+        try await settle(model)
+        model.run(.pattern)
+        model.toolClick(.pattern, PickID(body: 0, face: 0))
+        _ = model.sketchOverlay()  // gives the path sketch its pick slot
+        let slot = try #require(model.sketchSlots.firstIndex(of: "path")) + 1
+        let curve = PickID(sketchCurve: 0, slot: slot)
+        #expect(model.curve(of: curve)?.sketch == "path")
+        model.toolClick(.pattern, curve)
+        #expect(!model.toolMissed && model.pendingTool == nil, "the path was the last thing missing")
+        guard case .pattern(let p)? = model.document.features.last?.kind else { Issue.record("expected a pattern"); return }
+        #expect(p.kind == .linear && p.count == "3" && p.along?.spread == true)
+        try await settle(model)
+        #expect(model.result?.errors.isEmpty == true, "\(model.result?.errors ?? [:])")
+        // Cubes at 0, 10 and 20.
+        #expect(abs((model.result?.body("c")?.volume ?? 0) - 24) < 1e-6)
+    }
+
+    @Test func thePatternToolFollowsAClickedProfilesOutline() async throws {
+        var cube = Sketch()
+        cube.addRectangle(-1, -1, 1, 1)
+        var outline = Sketch()
+        outline.addRectangle(0, 0, 20, 10)
+        var d = CADDocument()
+        d.features = [
+            Feature(id: "sk", name: "Sketch1", .sketch(SketchFeature(plane: .xy, sketch: cube))),
+            Feature(id: "c", name: "Extrude1", .extrude(ExtrudeFeature(sketch: "sk",
+                profiles: [ProfileRef(curves: [], hintU: 0, hintV: 0)], extent: .distance("2 mm")))),
+            Feature(id: "outline", name: "Outline", .sketch(SketchFeature(plane: .xy, sketch: outline))),
+        ]
+        let model = DocumentModel(document: d)
+        try await settle(model)
+        model.run(.pattern)
+        model.toolClick(.pattern, PickID(body: 0, face: 0))
+        _ = model.sketchOverlay()  // gives the outline its pick slot
+        let slot = try #require(model.sketchSlots.firstIndex(of: "outline")) + 1
+        model.toolClick(.pattern, PickID(region: 0, slot: slot))
+        #expect(model.pendingTool == nil)
+        guard case .pattern(let p)? = model.document.features.last?.kind else { Issue.record("expected a pattern"); return }
+        #expect(p.count == "4" && p.along != nil, "a closed path takes four")
+        try await settle(model)
+        #expect(model.result?.errors.isEmpty == true, "\(model.result?.errors ?? [:])")
+    }
+
     @Test func thePatternToolRepeatsAFeatureAroundAPickedRoundFace() async throws {
         let model = try await notchedCylinder()
         let body = try #require(model.result?.body("c"))

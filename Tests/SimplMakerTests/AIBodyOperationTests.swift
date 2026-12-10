@@ -192,6 +192,21 @@ import Testing
         #expect(makesBody?.code == .invalidArguments)
     }
 
+    @Test func aPatternCanFollowAPath() async throws {
+        let t = await open()
+        try await box(t, id: "peg", "2", "2", "2")
+        _ = try await t.service.change(documentID: t.id, expectedRevision: nil, try op("create_sketch", ["id": "path"]))
+        _ = try await t.service.change(documentID: t.id, expectedRevision: nil, try op("edit_sketch", ["sketch_id": "path", "add": [["type": "circle", "id": "ring", "center": [-10, 0], "diameter": 20]]]))
+        let r = try await t.service.change(documentID: t.id, expectedRevision: nil,
+                                           try op("create_pattern", ["bodies": ["peg"], "path": ["ring"], "path_sketch": "path", "count": 4, "operation": "new_body", "id": "round"]))
+        let round = try #require(r.bodies.first { $0.id == "round" })
+        #expect(abs(round.volume - 3 * 8) < 0.01, "\(round.volume)")
+        let both = await refusal { _ = try await t.service.change(documentID: t.id, expectedRevision: nil, try op("create_pattern", ["bodies": ["peg"], "axis": "x", "path": ["ring"], "path_sketch": "path", "count": 3])) }
+        #expect(both?.code == .invalidArguments)
+        let neither = await refusal { _ = try await t.service.change(documentID: t.id, expectedRevision: nil, try op("create_pattern", ["bodies": ["peg"], "count": 3])) }
+        #expect(neither?.code == .invalidArguments)
+    }
+
     @Test func aCircularPatternMakesCopiesAroundTheAxis() async throws {
         let t = await open()
         try await box(t, id: "peg", "6", "6", "10", u: "20")

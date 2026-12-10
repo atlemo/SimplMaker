@@ -513,7 +513,7 @@ struct StatusBar: View {
         HStack(spacing: DS.Spacing.space3) {
             SegmentedPicker(selection: Binding(get: { model.patternSource }, set: { model.setPatternSource($0) }), compact: true) { $0.rawValue }
             SegmentedPicker(selection: Binding(get: { model.patternChoosingAxis }, set: { model.setPatternChoosingAxis($0) }),
-                            options: [false, true], compact: true) { $0 ? "Axis" : "Objects" }
+                            options: [false, true], compact: true) { $0 ? "Axis or Path" : "Objects" }
         }
         .fixedSize()
     }

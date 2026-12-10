@@ -53,7 +53,7 @@ extension DocumentModel {
             return
         }
         if pick.isEdge {
-            if let (axis, _) = patternAxisAndKind(for: pick) { draft.axis = axis; draft.axisPick = pick }
+            if let guide = patternGuide(for: pick), guide.along == nil { draft.axis = guide.axis; draft.axisPick = pick }
             return
         }
         // A flat face or a plane is the base; a round face gives the axis it goes round.
