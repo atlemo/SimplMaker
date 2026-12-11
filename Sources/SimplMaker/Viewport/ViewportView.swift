@@ -1453,7 +1453,7 @@ final class ViewportMTKView: MTKView, NSPopoverDelegate, NSTextFieldDelegate {
 
     // MARK: dimension labels
 
-    private func updateLabels() {
+    func updateLabels() {  // not private: tests lay the controls out with it
         guard let renderer, let model else { return }
         let wanted = model.dimensionLabels()
         let ids = Set(wanted.map(\.id))
@@ -1749,7 +1749,9 @@ final class ViewportMTKView: MTKView, NSPopoverDelegate, NSTextFieldDelegate {
             if let zone = dialZone, zone.intersects(frame) {  // under the dial's arc, or above it when there's no room
                 frame.origin.y = zone.maxY + 6 + s.height <= bounds.height ? zone.maxY + 6 : max(zone.minY - s.height - 6, 0)
             }
-            hud.frame = frame
+            // And off the arrows and ring handles, without landing on the fields or the dial.
+            hud.frame = clearOfDraggers(frame, also: arrowZones + placed + (dialZone.map { [$0] } ?? []),
+                                        minX: hudMinX, maxX: hudMaxX, maxY: bounds.height - s.height)
         }
         if model.handleFocusRequest != seenHandleFocusRequest {
             // A new feature: select its size so typing replaces it (outside drawing, to be safe).
@@ -1844,23 +1846,30 @@ final class ViewportMTKView: MTKView, NSPopoverDelegate, NSTextFieldDelegate {
         return zones
     }
 
-    /// Moves `rect` the shortest way (to the side, above or below) so it overlaps no dragger, staying inside the
-    /// allowed range. Gives it back unchanged when nothing is in the way or nothing clear is found.
-    private func clearOfDraggers(_ rect: NSRect, minX: CGFloat, maxX: CGFloat, maxY: CGFloat) -> NSRect {
-        let zones = draggerZones
-        func blocked(_ r: NSRect) -> Bool { zones.contains { $0.intersects(r) } }
-        guard blocked(rect) else { return rect }
-        var candidates: [NSRect] = []
-        for z in zones where z.intersects(rect) {
-            for origin in [NSPoint(x: z.maxX + 6, y: rect.minY), NSPoint(x: z.minX - 6 - rect.width, y: rect.minY),
-                           NSPoint(x: rect.minX, y: z.maxY + 6), NSPoint(x: rect.minX, y: z.minY - 6 - rect.height)] {
-                candidates.append(NSRect(origin: origin, size: rect.size))
+    /// The same for the arrows of other features (an extrude's distance, a hole's depth): the head and the end
+    /// of the shaft, where they are grabbed.
+    private var arrowZones: [NSRect] {
+        guard let renderer, let model, model.manipulatedFeature == nil else { return [] }
+        let size = bounds.size, camera = renderer.camera
+        return model.dragHandles.filter { $0.dial == nil }.flatMap { h -> [NSRect] in
+            func at(_ q: SIMD3<Double>) -> CGPoint? { camera.project(SIMD3(Float(q.x), Float(q.y), Float(q.z)), viewSize: size) }
+            guard let tip = at(h.base + h.direction * h.value), let base = at(h.base) else { return [] }
+            let length = hypot(base.x - tip.x, base.y - tip.y)
+            var zones = [NSRect(x: tip.x - 16, y: tip.y - 16, width: 32, height: 32)]
+            if length > 16 {
+                for along in stride(from: CGFloat(16), through: min(length, 52), by: 12) {
+                    let t = along / length
+                    zones.append(NSRect(x: tip.x + (base.x - tip.x) * t - 6, y: tip.y + (base.y - tip.y) * t - 6, width: 12, height: 12))
+                }
             }
+            return zones
         }
-        let fits = candidates.filter {
-            $0.minX >= minX && $0.minX <= maxX && $0.minY >= 0 && $0.minY <= maxY && !blocked($0)
-        }
-        return fits.min { hypot($0.minX - rect.minX, $0.minY - rect.minY) < hypot($1.minX - rect.minX, $1.minY - rect.minY) } ?? rect
+    }
+
+    /// Moves `rect` the shortest way so it overlaps no dragger (nor anything in `also`), staying inside the
+    /// allowed range. Gives it back unchanged when nothing is in the way or nothing clear is found.
+    private func clearOfDraggers(_ rect: NSRect, also: [NSRect] = [], minX: CGFloat, maxX: CGFloat, maxY: CGFloat) -> NSRect {
+        ControlPlacement.clear(rect, of: draggerZones + also, x: minX...max(maxX, minX), y: 0...max(maxY, 0))
     }
 
     /// Shows the Pattern tool's options just under its fields, or takes them away.
@@ -1884,7 +1893,8 @@ final class ViewportMTKView: MTKView, NSPopoverDelegate, NSTextFieldDelegate {
         let x = min(max(panel.frame.minX, 0), max(bounds.width - s.width, 0))
         var y = panel.frame.maxY + 6
         if y + s.height > bounds.height { y = max(panel.frame.minY - 6 - s.height, 0) }
-        hud.frame = NSRect(x: x, y: y, width: s.width, height: s.height)
+        hud.frame = clearOfDraggers(NSRect(x: x, y: y, width: s.width, height: s.height), also: [panel.frame],
+                                    minX: 0, maxX: bounds.width - s.width, maxY: bounds.height - s.height)
     }
 
     private func buildSketchFields(_ inputs: [SketchInput]) {
