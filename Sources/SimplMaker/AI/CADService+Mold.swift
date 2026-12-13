@@ -29,6 +29,14 @@ struct MoldInfo: Encodable, Equatable {
     /// 2 halves or 4 pieces, and the axis the second plane of a four-piece mold is square to ("x", "y", "z"; nil = chosen for the body).
     var pieces: Int
     var cross: String?
+    /// "printed" or "plaster".
+    var type: String
+    /// Plaster only: clay shrinkage in per cent, the printed walls' thickness, and what each pour takes (first, second).
+    var shrinkage: String?
+    var printedWall: String?
+    var plasterG: [Int]?
+    var waterG: [Int]?
+    var slipMl: Double?
     /// "built" or "failed".
     var status: String
     var error: String?
@@ -83,6 +91,7 @@ extension CADService {
                             wall: m.wall, gateDiameter: m.gateDiameter, gatePoint: m.gatePoint.map { [$0.x, $0.y, $0.z] },
                             ventDiameter: m.ventDiameter, vents: m.vents.map { [$0.x, $0.y, $0.z] }, keys: m.keys, keySize: m.keyDiameter,
                             keyClearance: m.keyClearance, casting: m.casting.rawValue, pieces: m.pieces, cross: m.cross?.rawValue,
+                            type: m.kind.rawValue, shrinkage: m.kind == .plaster ? m.shrinkage : nil, printedWall: m.kind == .plaster ? m.shell : nil,
                             status: "failed", warnings: [])
         guard let r else { info.error = "Not built yet."; return info }
         info.error = r.error
@@ -94,7 +103,14 @@ extension CADService {
         }
         if r.isBuilt {
             info.status = "built"
-            info.siliconeMl = (r.cavityVolume / 1000 * 10).rounded() / 10
+            let millilitres = (r.cavityVolume / 1000 * 10).rounded() / 10
+            if let plaster = r.plaster {
+                info.slipMl = millilitres
+                info.plasterG = plaster.plasterGrams.map { Int($0.rounded()) }
+                info.waterG = plaster.waterGrams.map { Int($0.rounded()) }
+            } else {
+                info.siliconeMl = millilitres
+            }
             info.blockMm = [r.blockSize.x, r.blockSize.y, r.blockSize.z].map { ($0 * 10).rounded() / 10 }
             info.partingPoint = [r.partingPoint.x, r.partingPoint.y, r.partingPoint.z]
             info.partingNormal = [r.partingNormal.x, r.partingNormal.y, r.partingNormal.z]
@@ -178,7 +194,10 @@ extension CADService {
         setup = model.document.molds.first { $0.id == setup.id } ?? setup
         let info = Self.moldInfo(setup, model.moldResults[setup.id])
         let message: String
-        if info.status == "built" {
+        if info.status == "built", setup.kind == .plaster {
+            message = "\(creating ? "Made" : "Changed") the plaster mold \(setup.name): two trays and two walls to print, about \(info.plasterG?.reduce(0, +) ?? 0) g of plaster in all."
+                + (info.warnings.isEmpty ? "" : " Warnings: " + info.warnings.joined(separator: " "))
+        } else if info.status == "built" {
             message = "\(creating ? "Made" : "Changed") the mold \(setup.name): \(setup.pieces == 4 ? "four pieces" : "two halves"), about \(info.siliconeMl ?? 0) mL of silicone."
                 + (info.warnings.isEmpty ? "" : " Warnings: " + info.warnings.joined(separator: " "))
         } else {
@@ -205,7 +224,17 @@ extension CADService {
     private static func apply(_ a: AIArguments, to m: inout MoldSetup, in model: DocumentModel) throws {
         try a.rejectUnknown(["document_id", "expected_revision", "mold_id", "delete", "body_id", "name", "parting", "parting_offset", "pour", "wall",
                              "gate_diameter", "gate_point", "reset_gate", "vent_diameter", "vents", "auto_vents", "keys", "key_size", "key_clearance", "casting",
-                             "pieces", "cross"], in: "create_mold")
+                             "pieces", "cross", "type", "shrinkage", "printed_wall"], in: "create_mold")
+        // The type first: it moves the sizes still at their starting values, and what else is passed then wins.
+        if let t = try a.string("type") {
+            guard let kind = MoldKind(rawValue: t.lowercased()) else {
+                throw AIError(.invalidArguments, "type \"\(t)\" is not \"printed\" or \"plaster\".",
+                              reason: "A printed mold takes silicone or resin; a plaster mold is the formwork for a plaster slip-casting mold.")
+            }
+            m.setKind(kind)
+        }
+        if let v = try a.quantity("shrinkage", kind: .none) { m.shrinkage = v }
+        if let v = try a.quantity("printed_wall", kind: .length) { m.shell = v }
         if let name = try a.string("name"), !name.isEmpty { m.name = name }
         if let parting = try a.string("parting") {
             switch parting.lowercased() {
@@ -247,6 +276,7 @@ extension CADService {
             guard n == 2 || n == 4 else {
                 throw AIError(.invalidArguments, "pieces must be 2 or 4.", reason: "Two halves, or four pieces: each half cut again across a second plane, so each piece is pulled out sideways as well as away.")
             }
+            guard n == 2 || m.kind == .printed else { throw AIError(.invalidArguments, "A plaster mold is two halves.") }
             m.pieces = n
         }
         if let c = try a.string("cross") {
@@ -316,7 +346,7 @@ extension CADService {
             throw AIError(.invalidArguments, "The export failed: \(error).")
         }
         let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        return ExportResult(documentId: id, message: "Exported the \(setup.pieces == 4 ? "four pieces" : "two halves") of \(setup.name), laid out for printing, to \(url.path).",
+        return ExportResult(documentId: id, message: "Exported the \(setup.kind == .plaster ? "two trays and two walls" : setup.pieces == 4 ? "four pieces" : "two halves") of \(setup.name), laid out for printing, to \(url.path).",
                             path: url.path, format: format, bytes: size, bodies: placed.map(\.id))
     }
 }

@@ -25,7 +25,7 @@ enum AIDesignGuide {
 
     static let makeAMold = DesignTopic(
         id: "make_a_mold", title: "A printable two- or four-piece mold to cast silicone or resin",
-        summary: "Read when the user wants copies of a body cast: create_mold, get_mold, export_mold.",
+        summary: "Read when the user wants copies of a body cast, or a plaster mold for slip casting: create_mold, get_mold, export_mold.",
         body: """
         A mold here is two printed halves with a cavity in the shape of ONE body, to cast silicone or resin in. It is not a feature of the \
         timeline: create_mold keeps it beside the part, it follows the body when the body changes, and the halves are worked out from it. \
@@ -61,6 +61,16 @@ enum AIDesignGuide {
         What it cannot do yet: shadowing (a face hidden behind another along the pull is not found), a body with a hole through it gets a \
         pin that is part of the mold (fine for silicone), a leaning parting plane, more than one body in a mold, and parting surfaces that \
         are not flat.
+
+        Plaster mold (slip casting pottery): create_mold with type "plaster". Nothing is poured into the print but plaster: it gives two \
+        trays, each a plate with one half of the body and the pour spare, and one pair of walls that clips around either tray (binder \
+        clips on the flanges). The user pours plaster over one tray, then over the other, dries the two plaster halves for some days, \
+        straps them together and pours slip in. Ask what clay they use and set shrinkage (per cent; porcelain and stoneware slip are \
+        often 10 to 14) or say that none is set. wall is the plaster around the body: 25 mm, never under 20. The pour hole (gate_diameter) \
+        wants 15 mm or more. Faces parallel to the pull drag in plaster: draft them 2 to 3 degrees. An undercut refuses the mold, and a \
+        handle or a hook usually needs to be left off or cast separately. get_mold gives plaster_g and water_g for each pour. Print the \
+        trays fine (0.1 mm layers show in the plaster) and the walls with three perimeters; brush release on the formwork, never inside \
+        the finished plaster mold.
         """)
 
     // MARK: how to work

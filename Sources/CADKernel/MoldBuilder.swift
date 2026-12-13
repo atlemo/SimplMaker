@@ -20,6 +20,8 @@ public struct MoldPiece: Sendable {
     public var side: Int
     /// −1 behind the second plane of a four-piece mold, +1 in front of it; 0 in a two-piece mold.
     public var crossSide: Int
+    /// The way that is up when the piece is printed, where it is not the piece's parting face (a plaster mold's formwork).
+    public var printUp: SIMD3<Double>? = nil
 }
 
 /// What a mold build came to.
@@ -52,6 +54,8 @@ public struct MoldResult: Sendable {
     /// Which faces of the body the halves can let go of (nil when the body could not be read). Kept when the build is refused for an
     /// undercut, so the Check view can still show where it is.
     public var analysis: MoldAnalysis?
+    /// What a plaster mold comes to besides its pieces (nil for a printed mold).
+    public var plaster: PlasterMold?
 
     public init(setup: MoldSetup, error: String? = nil) { self.setup = setup; self.error = error }
 
@@ -99,7 +103,11 @@ public enum MoldBuilder {
         var result = MoldResult(setup: setup)
         defer { result.seconds = Date().timeIntervalSince(started) }
         do {
-            try build(setup, part: part, in: r, into: &result)
+            if setup.kind == .plaster {
+                try buildPlaster(setup, part: part, in: r, into: &result)
+            } else {
+                try build(setup, part: part, in: r, into: &result)
+            }
         } catch let e as MoldError {
             result.error = e.message; result.pieces = []
         } catch {
@@ -110,7 +118,7 @@ public enum MoldBuilder {
 
     struct MoldError: Error { var message: String }
 
-    private static func length(_ text: String, _ what: String, in r: RegenResult, min: Double = 0, allowZero: Bool = false) throws -> Double {
+    static func length(_ text: String, _ what: String, in r: RegenResult, min: Double = 0, allowZero: Bool = false) throws -> Double {
         let v: Double
         do { v = try r.parameters.value(of: text, kind: .length) } catch { throw MoldError(message: "The \(what) \"\(text)\" is not a length.") }
         guard v.isFinite, allowZero ? v >= min : v > min else { throw MoldError(message: "The \(what) must be more than \(min == 0 ? "zero" : "\(min) mm").") }
@@ -440,7 +448,7 @@ public enum MoldBuilder {
         return try KBody.primitive(.box(width: s.x, length: s.y, height: s.z), on: frame, featureID: "block")
     }
 
-    private static func perpendicular(to n: SIMD3<Double>) -> SIMD3<Double> {
+    static func perpendicular(to n: SIMD3<Double>) -> SIMD3<Double> {
         let x = abs(n.x) < 0.9 ? SIMD3<Double>(1, 0, 0) : SIMD3<Double>(0, 1, 0)
         return simd_normalize(x - simd_dot(x, n) * n)
     }
@@ -583,7 +591,7 @@ public enum MoldBuilder {
         var placed: [BodyResult] = []
         var cursor = 0.0
         for piece in result.pieces {  // each piece's parting face looks towards the other side of the plane
-            guard var body = try? turned(piece.body, from: n * Double(-piece.side), to: SIMD3(0, 0, 1)), let b = body.bounds else { continue }
+            guard var body = try? turned(piece.body, from: piece.printUp ?? n * Double(-piece.side), to: SIMD3(0, 0, 1)), let b = body.bounds else { continue }
             guard let moved = try? body.translated(SIMD3(cursor - b.min.x, -b.min.y, -b.min.z)) else { continue }
             body = moved
             placed.append(BodyResult(id: piece.id, name: piece.name, body: body))
@@ -592,7 +600,7 @@ public enum MoldBuilder {
         return placed
     }
 
-    private static func turned(_ body: KBody, from a: SIMD3<Double>, to b: SIMD3<Double>) throws -> KBody {
+    static func turned(_ body: KBody, from a: SIMD3<Double>, to b: SIMD3<Double>) throws -> KBody {
         let d = simd_dot(a, b)
         if d > 1 - 1e-9 { return body }
         var axis = simd_cross(a, b)

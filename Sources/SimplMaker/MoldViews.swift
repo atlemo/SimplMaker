@@ -72,6 +72,17 @@ struct MoldToolbar: View {
         HStack(spacing: DS.Spacing.space3) {
             if let mold = model.activeMold, !model.choosingWorkspaceBody {
                 let built = model.activeMoldResult?.isBuilt == true
+                let plaster = mold.kind == .plaster
+                MoldGroup(title: "Type") {
+                    AxisButton(label: "Printed", active: !plaster, help: "A printed mold: pour silicone or resin straight into it") {
+                        model.setMoldKind(mold.id, .printed)
+                    }
+                    AxisButton(label: "Plaster", active: plaster,
+                               help: "A plaster mold for slip casting: print the formwork, pour plaster into it, then pour slip into the plaster") {
+                        model.setMoldKind(mold.id, .plaster)
+                    }
+                }
+                RibbonDivider()
                 MoldGroup(title: "Parting") {
                     ForEach(MoldAxis.allCases, id: \.self) { axis in
                         AxisButton(label: axis.rawValue.uppercased(), active: mold.parting == .middle(axis),
@@ -80,36 +91,46 @@ struct MoldToolbar: View {
                         }
                     }
                 }
-                RibbonDivider()
-                MoldGroup(title: "Pieces") {
-                    AxisButton(label: "2", active: mold.pieces == 2, help: "Two halves: the simplest mold, and the quickest to print") {
-                        model.updateMold(mold.id, "Two Pieces") { $0.pieces = 2 }
+                if plaster {
+                    RibbonDivider()
+                    MoldGroup(title: "Pour Hole") {
+                        ToolButton(title: "Pour Hole", icon: "cone", active: model.moldPicking == .gate,
+                                   help: model.moldPicking == .gate ? "Click on the body where the slip goes in (Esc cancels)"
+                                       : "The hole you pour the slip in through. Place it by clicking on the body; it starts at the highest point.") { model.toggleMoldPick(.gate) }
                     }
-                    AxisButton(label: "4", active: mold.pieces == 4,
-                               help: "Four pieces: each half is cut again, so each piece is pulled out sideways as well as away. Lets go of more shapes.") {
-                        model.updateMold(mold.id, "Four Pieces") { $0.pieces = 4 }
+                } else {
+                    RibbonDivider()
+                    MoldGroup(title: "Pieces") {
+                        AxisButton(label: "2", active: mold.pieces == 2, help: "Two halves: the simplest mold, and the quickest to print") {
+                            model.updateMold(mold.id, "Two Pieces") { $0.pieces = 2 }
+                        }
+                        AxisButton(label: "4", active: mold.pieces == 4,
+                                   help: "Four pieces: each half is cut again, so each piece is pulled out sideways as well as away. Lets go of more shapes.") {
+                            model.updateMold(mold.id, "Four Pieces") { $0.pieces = 4 }
+                        }
                     }
-                }
-                RibbonDivider()
-                MoldGroup(title: "Gate & Vents") {
-                    ToolButton(title: "Gate", icon: "cone", active: model.moldPicking == .gate,
-                               help: model.moldPicking == .gate ? "Click on the body where the silicone goes in: the gate is the pour hole (Esc cancels)"
-                                   : "The gate is the hole you pour the silicone in through. Place it by clicking on the body; it starts at the highest point.") { model.toggleMoldPick(.gate) }
-                    ToolButton(title: "Vent", icon: "circle-dot", active: model.moldPicking == .vent,
-                               help: model.moldPicking == .vent ? "Click on the body to add a vent; Esc when done"
-                                   : "A vent is a small hole that lets air out while you pour. Add one by clicking on the body, at the top of a pocket that air would be trapped in") { model.toggleMoldPick(.vent) }
-                    ToolButton(title: "Auto Vents", icon: "waypoints",
-                               help: "Add a vent at the top of every lobe of the body that the gate does not reach: where air would be trapped") { model.addAutomaticVents() }
-                        .disabled(!built)
-                    ToolButton(title: "Clear Vents", icon: "circle-x", help: "Take away every vent") {
-                        model.updateMold(mold.id, "Clear Vents") { $0.vents = [] }
+                    RibbonDivider()
+                    MoldGroup(title: "Gate & Vents") {
+                        ToolButton(title: "Gate", icon: "cone", active: model.moldPicking == .gate,
+                                   help: model.moldPicking == .gate ? "Click on the body where the silicone goes in: the gate is the pour hole (Esc cancels)"
+                                       : "The gate is the hole you pour the silicone in through. Place it by clicking on the body; it starts at the highest point.") { model.toggleMoldPick(.gate) }
+                        ToolButton(title: "Vent", icon: "circle-dot", active: model.moldPicking == .vent,
+                                   help: model.moldPicking == .vent ? "Click on the body to add a vent; Esc when done"
+                                       : "A vent is a small hole that lets air out while you pour. Add one by clicking on the body, at the top of a pocket that air would be trapped in") { model.toggleMoldPick(.vent) }
+                        ToolButton(title: "Auto Vents", icon: "waypoints",
+                                   help: "Add a vent at the top of every lobe of the body that the gate does not reach: where air would be trapped") { model.addAutomaticVents() }
+                            .disabled(!built)
+                        ToolButton(title: "Clear Vents", icon: "circle-x", help: "Take away every vent") {
+                            model.updateMold(mold.id, "Clear Vents") { $0.vents = [] }
+                        }
+                        .disabled(mold.vents.isEmpty)
                     }
-                    .disabled(mold.vents.isEmpty)
                 }
                 RibbonDivider()
                 MoldGroup(title: "Keys") {
                     ToolButton(title: "Keys", icon: "pyramid", active: mold.keys,
-                               help: "Cone keys on the seams make the pieces go together one way only") {
+                               help: plaster ? "Natches: half balls on the seam that make the plaster halves register"
+                                   : "Cone keys on the seams make the pieces go together one way only") {
                         model.updateMold(mold.id, mold.keys ? "Remove Keys" : "Add Keys") { $0.keys.toggle() }
                     }
                 }
@@ -121,8 +142,13 @@ struct MoldToolbar: View {
                 }
                 RibbonDivider()
                 MoldGroup(title: "View") {
+                    if plaster {
+                        AxisButton(label: "1", active: model.moldPlasterView == .pour1, help: "The formwork for the first pour: one tray and the walls") { model.showMoldPlaster(.pour1) }
+                        AxisButton(label: "2", active: model.moldPlasterView == .pour2, help: "The formwork for the second pour: the other tray in the same walls") { model.showMoldPlaster(.pour2) }
+                        AxisButton(label: "Mold", active: model.moldPlasterView == .plaster, help: "The plaster mold the two pours make, around the body") { model.showMoldPlaster(.plaster) }
+                    }
                     ToolButton(title: "Open", icon: "expand", active: model.moldOpenAmount > 0,
-                               help: "Draw the pieces apart to see the cavity") {
+                               help: plaster ? "Draw the walls, or the plaster halves, apart" : "Draw the pieces apart to see the cavity") {
                         model.moldOpenAmount = model.moldOpenAmount > 0 ? 0 : 0.7
                         model.sceneRevision += 0  // the offsets are read from the amount on the next update
                     }
@@ -180,7 +206,7 @@ private struct MoldList: View {
             VStack(spacing: DS.Spacing.space3) {
                 Text("No mold yet")
                     .font(.system(size: 13, weight: .medium))
-                Text("Make one from a body below: the mold is two or four pieces to print, with a cavity in the shape of the body, to cast silicone or resin in.")
+                Text("Make one from a body below: a printed mold to cast silicone or resin in, or the formwork for a plaster slip-casting mold.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -278,6 +304,7 @@ private struct MoldInspector: View {
     var body: some View {
         if let mold = model.activeMold, !model.choosingWorkspaceBody {
             let result = model.moldResults[mold.id]
+            let plaster = mold.kind == .plaster
             Form {
                 Section {
                     LabeledContent("Name") {
@@ -286,15 +313,20 @@ private struct MoldInspector: View {
                         }
                     }
                     LabeledContent("Body", value: model.bodies.first { $0.id == mold.body }?.name ?? "missing")
+                    Picker("Type", selection: Binding(get: { mold.kind }, set: { model.setMoldKind(mold.id, $0) })) {
+                        Text("Printed mold").tag(MoldKind.printed)
+                        Text("Plaster mold").tag(MoldKind.plaster)
+                    }
+                    .help("Printed: pour silicone or resin straight into it. Plaster: print the formwork for a plaster slip-casting mold.")
                 }
                 Section("Result") { MoldResultRows(model: model, mold: mold, result: result) }
                 if let analysis = result?.analysis { Section("Check") { MoldCheckRows(model: model, analysis: analysis) } }
                 Section("Parting") {
-                    Picker("Casting", selection: Binding(get: { mold.casting }, set: { c in model.updateMold(mold.id, "Change Casting") { $0.casting = c } })) {
+                    if !plaster { Picker("Casting", selection: Binding(get: { mold.casting }, set: { c in model.updateMold(mold.id, "Change Casting") { $0.casting = c } })) {
                         Text("Silicone").tag(MoldCasting.silicone)
                         Text("Rigid resin").tag(MoldCasting.resin)
                     }
-                    .help("Silicone is peeled out of a mild undercut, so it only warns; a rigid resin is stuck in one, so the mold is refused")
+                    .help("Silicone is peeled out of a mild undercut, so it only warns; a rigid resin is stuck in one, so the mold is refused") }
                     Picker("Plane", selection: Binding(get: { partingTag(mold.parting) }, set: { tag in
                         if let choice = model.moldPartingChoices.first(where: { partingTag($0.parting) == tag }) {
                             model.updateMold(mold.id, "Change Parting") { $0.parting = choice.parting }
@@ -303,11 +335,12 @@ private struct MoldInspector: View {
                         ForEach(model.moldPartingChoices, id: \.title) { Text($0.title).tag(partingTag($0.parting)) }
                     }
                     size("Offset", mold.partingOffset, mold, "Move Parting Plane") { $0.partingOffset = $1 }
-                    Picker("Pieces", selection: Binding(get: { mold.pieces }, set: { n in model.updateMold(mold.id, "Change Pieces") { $0.pieces = n } })) {
+                    if !plaster { Picker("Pieces", selection: Binding(get: { mold.pieces }, set: { n in model.updateMold(mold.id, "Change Pieces") { $0.pieces = n } })) {
                         Text("Two halves").tag(2)
                         Text("Four pieces").tag(4)
                     }
                     .help("Four pieces cut each half again across a second plane: each piece is pulled out sideways as well as away, so more shapes let go")
+                    }
                     if mold.pieces == 4 {
                         // The second plane is square to an axis other than the parting plane's.
                         let partingAxis: MoldAxis? = result.flatMap { r in MoldAxis.allCases.first { abs(simd_dot(r.partingNormal, $0.vector)) > 0.5 } }
@@ -320,10 +353,21 @@ private struct MoldInspector: View {
                     Picker("Pour from", selection: Binding(get: { mold.up }, set: { d in model.updateMold(mold.id, "Change Pour Direction") { $0.up = d } })) {
                         ForEach(MoldDirection.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
                     }
-                    .help("The way up while the silicone is poured: the gate goes in at the body's highest point this way")
-                    size("Wall", mold.wall, mold, "Change Wall") { $0.wall = $1 }
+                    .help(plaster ? "The way up while the slip is poured: the pour hole starts at the body's highest point this way"
+                          : "The way up while the silicone is poured: the gate goes in at the body's highest point this way")
+                    size(plaster ? "Plaster" : "Wall", mold.wall, mold, "Change Wall") { $0.wall = $1 }
                 }
-                Section("Gate · where you pour") {
+                if plaster {
+                    Section("Formwork") {
+                        LabeledContent("Shrinkage %") {
+                            ExpressionField(text: mold.shrinkage) { v in model.updateMold(mold.id, "Change Shrinkage") { $0.shrinkage = v.isEmpty ? "0" : v } }
+                        }
+                        .help("How much your clay shrinks from wet to fired: the body is made that much bigger. Slip is often 10 to 14 %.")
+                        size("Printed walls", mold.shell, mold, "Change Printed Walls") { $0.shell = $1 }
+                        size("Fit clearance", mold.keyClearance, mold, "Change Clearance") { $0.keyClearance = $1 }
+                    }
+                }
+                Section(plaster ? "Pour hole · where the slip goes in" : "Gate · where you pour") {
                     size("Diameter", mold.gateDiameter, mold, "Change Gate") { $0.gateDiameter = $1 }
                     LabeledContent("Position") {
                         HStack(spacing: DS.Spacing.space3) {
@@ -334,7 +378,7 @@ private struct MoldInspector: View {
                         }
                     }
                 }
-                Section("Vents · where air escapes") {
+                if !plaster { Section("Vents · where air escapes") {
                     size("Diameter", mold.ventDiameter, mold, "Change Vents") { $0.ventDiameter = $1 }
                     if mold.vents.isEmpty {
                         Text("None. Add one at the top of a pocket where air would be trapped.").font(.caption).foregroundStyle(.secondary)
@@ -349,15 +393,22 @@ private struct MoldInspector: View {
                             }
                         }
                     }
-                }
-                Section("Keys") {
-                    Toggle("Keys on the seams", isOn: Binding(get: { mold.keys }, set: { v in model.updateMold(mold.id, v ? "Add Keys" : "Remove Keys") { $0.keys = v } }))
+                } }
+                Section(plaster ? "Natches" : "Keys") {
+                    Toggle(plaster ? "Natches on the seam" : "Keys on the seams", isOn: Binding(get: { mold.keys }, set: { v in model.updateMold(mold.id, v ? "Add Keys" : "Remove Keys") { $0.keys = v } }))
                     if mold.keys {
                         size("Size", mold.keyDiameter, mold, "Change Keys") { $0.keyDiameter = $1 }
-                        size("Clearance", mold.keyClearance, mold, "Change Key Clearance") { $0.keyClearance = $1 }
+                        if !plaster { size("Clearance", mold.keyClearance, mold, "Change Key Clearance") { $0.keyClearance = $1 } }
                     }
                 }
                 Section("View") {
+                    if plaster {
+                        Picker("Show", selection: Binding(get: { model.moldPlasterView }, set: { model.showMoldPlaster($0) })) {
+                            Text("First pour").tag(MoldPlasterView.pour1)
+                            Text("Second pour").tag(MoldPlasterView.pour2)
+                            Text("Plaster mold").tag(MoldPlasterView.plaster)
+                        }
+                    }
                     LabeledContent("Open") {
                         Slider(value: $model.moldOpenAmount, in: 0...1)
                             .disabled(result?.isBuilt != true)
@@ -440,6 +491,19 @@ private struct MoldResultRows: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+            } else if let plaster = result.plaster {
+                ForEach(Array(zip(plaster.plasterGrams, plaster.waterGrams).enumerated()), id: \.offset) { i, mix in
+                    LabeledContent("Pour \(i + 1)", value: String(format: "%.0f g plaster, %.0f g water", mix.0, mix.1))
+                        .help("Pottery plaster at 70 parts water to 100 plaster by weight. Mix about a tenth more, and follow the bag.")
+                }
+                LabeledContent("Slip", value: Self.millilitres(result.cavityVolume))
+                    .help("What the plaster mold holds: the body and the pour hole. You keep topping up while the plaster drinks.")
+                LabeledContent("Block", value: String(format: "%.0f × %.0f × %.0f mm", result.blockSize.x, result.blockSize.y, result.blockSize.z))
+                LabeledContent("To print", value: "2 trays, 2 walls")
+                if mold.shrinkage == "0" {
+                    Text("No shrinkage allowance: set it under Formwork for clay.").font(.caption).foregroundStyle(.secondary)
+                }
+                if result.seconds >= 1 { LabeledContent("Built in", value: String(format: "%.1f s", result.seconds)) }
             } else {
                 // The cavity holds the body, the gate and the vents: this is the silicone (or resin) to mix, plus a little to spare.
                 LabeledContent("Silicone", value: Self.millilitres(result.cavityVolume))
@@ -475,7 +539,7 @@ extension DocumentModel {
             return
         }
         let placed = MoldBuilder.printLayout(built)
-        let noun = mold.pieces == 4 ? "pieces" : "halves"
+        let noun = mold.kind == .plaster || mold.pieces == 4 ? "pieces" : "halves"
         guard placed.count == built.pieces.count, let choice = Self.askExportChoice(bodyCount: placed.count, noun: noun) else { return }
         choice.remember()
         switch choice.grouping {

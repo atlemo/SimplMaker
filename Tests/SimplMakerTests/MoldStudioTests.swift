@@ -135,6 +135,31 @@ import Testing
         }
     }
 
+    @Test func aPlasterMoldShowsItsTwoPoursAndThePlaster() async throws {
+        try await withMoldEnabled {
+            let model = try await part()
+            model.makeMold(of: "box")
+            try await settleMolds(model)
+            let id = try #require(model.activeMold?.id)
+            model.setMoldKind(id, .plaster)
+            try await settleMolds(model)
+            let mold = try #require(model.activeMold)
+            #expect(mold.kind == .plaster && mold.wall == "25 mm")
+            #expect(model.moldResults[id]?.isBuilt == true, "\(model.moldResults[id]?.error ?? "")")
+            let walls = [mold.wallIDs.0, mold.wallIDs.1]
+            #expect(model.visibleMeshes.map(\.id) == [mold.halfIDs.behind] + walls, "\(model.visibleMeshes.map(\.id))")
+            model.showMoldPlaster(.pour2)
+            #expect(model.visibleMeshes.map(\.id) == [mold.halfIDs.front] + walls)
+            model.moldOpenAmount = 0.7
+            #expect(model.moldOpenOffsets.count == 3 && model.moldOpenOffsets[1] == -model.moldOpenOffsets[2] && model.moldOpenOffsets[1] != .zero)
+            model.showMoldPlaster(.plaster)
+            #expect(model.visibleMeshes.map(\.id) == ["box", "mold~\(id)~plaster~behind", "mold~\(id)~plaster~front", "mold~\(id)~gate"])
+            #expect(model.moldOpenOffsets[1] != .zero && model.moldOpenOffsets[1] == -model.moldOpenOffsets[2])
+            model.toggleMoldPick(.gate)
+            #expect(model.visibleMeshes.map(\.id) == ["box", "mold~\(id)~gate"])
+        }
+    }
+
     @Test func fourPiecesAreDrawnTintedAndOpenInBothDirections() async throws {
         try await withMoldEnabled {
             let model = try await part()

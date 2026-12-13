@@ -16,6 +16,11 @@ enum MoldPick: Equatable {
     case gate
 }
 
+/// What the viewport shows of a plaster mold.
+enum MoldPlasterView: Int, CaseIterable {
+    case pour1, pour2, plaster
+}
+
 extension DocumentModel {
     // MARK: what is drawn
 
@@ -29,7 +34,21 @@ extension DocumentModel {
         guard let id = activeMold?.id else { return [] }
         // The halves are on their way: the body alone until they land.
         guard let set = moldMeshSets[id] else { return meshes.filter { $0.id == activeMold?.body }.map { BodyMesh(index: 0, id: $0.id, name: $0.name, mesh: $0.mesh) } }
-        return moldPicking == nil && !moldCheckView ? set : set.filter { !MoldSetup.isPiece($0.id) }
+        if moldPicking != nil || moldCheckView { return set.filter { !MoldSetup.isPiece($0.id) } }
+        // A plaster mold's formwork stands on its own, plate on the floor: the body is part of the tray there.
+        if let pours = moldPourSets[id], moldPlasterView != .plaster, pours.indices.contains(moldPlasterView.rawValue) {
+            return pours[moldPlasterView.rawValue]
+        }
+        return set
+    }
+
+    func showMoldPlaster(_ view: MoldPlasterView) {
+        moldPlasterView = view
+        moldPicking = nil
+        moldCheckView = false
+        sceneRevision += 1
+        fitRevision += 1
+        overlayRevision += 1
     }
 
     /// The pieces are drawn in calm tints, so they can be told apart (and from the body): blues behind the parting plane, warm ones in
@@ -38,6 +57,9 @@ extension DocumentModel {
         guard id.hasPrefix("mold~") else { return nil }
         if id.hasSuffix("~gate") { return BodyColor(red: 0.80, green: 0.14, blue: 0.16) }
         if id.contains("~vent") { return BodyColor(red: 0.45, green: 0.20, blue: 0.78) }
+        if id.contains("~wall~") { return BodyColor(red: 0.62, green: 0.76, blue: 0.93) }  // a plaster mold's walls
+        if id.contains("~plaster~") { return id.hasSuffix("~behind") ? BodyColor(red: 0.93, green: 0.91, blue: 0.86) : BodyColor(red: 0.84, green: 0.82, blue: 0.79) }
+        if activeMold?.kind == .plaster { return BodyColor(red: 0.66, green: 0.68, blue: 0.72) }  // the trays
         let second = id.hasSuffix("~b")
         if id.contains("~behind") { return second ? BodyColor(red: 0.55, green: 0.84, blue: 0.82) : BodyColor(red: 0.62, green: 0.76, blue: 0.93) }
         return second ? BodyColor(red: 0.94, green: 0.66, blue: 0.68) : BodyColor(red: 0.96, green: 0.78, blue: 0.56)
@@ -56,6 +78,18 @@ extension DocumentModel {
         let shown = moldShownMeshes
         guard shown.contains(where: { MoldSetup.isPiece($0.id) }) else { return [] }
         let n = SIMD3<Float>(r.partingNormal)
+        if let plaster = r.plaster {
+            // The formwork: the walls come off sideways. The plaster: the halves part along the normal.
+            return shown.map { mesh in
+                if mesh.id.contains("~wall~") {
+                    let side: Float = mesh.id.hasSuffix("~1") ? -1 : 1
+                    return SIMD3<Float>(plaster.wallAxis) * side * Float(moldOpenAmount * plaster.wallTravel / 2)
+                }
+                guard mesh.id.contains("~plaster~") else { return .zero }
+                let distance = Float(moldOpenAmount) * Float(abs(simd_dot(r.blockSize, r.partingNormal)))
+                return n * (mesh.id.hasSuffix("~behind") ? -0.5 : 0.5) * distance
+            }
+        }
         let distance = Float(moldOpenAmount) * Float(abs(simd_dot(r.blockSize, r.partingNormal)))
         var across = SIMD3<Float>.zero, acrossDistance: Float = 0
         if let m = r.crossNormal {
@@ -96,7 +130,8 @@ extension DocumentModel {
         if choosingWorkspaceBody { return bodies.isEmpty ? "This part has no body yet" : "Click the body you want to make a mold of" }
         switch moldPicking {
         case .vent?: return "Click on the body where an air vent goes (the top of a pocket the air would be trapped in) · Esc when done"
-        case .gate?: return "Click on the body where the silicone goes in · Esc to cancel"
+        case .gate?: return activeMold?.kind == .plaster ? "Click on the body where the slip goes in · Esc to cancel"
+            : "Click on the body where the silicone goes in · Esc to cancel"
         case nil: break
         }
         if let note = moldNote { return note }
@@ -109,6 +144,10 @@ extension DocumentModel {
         if moldBuilding { return "Building \(mold.name)…" }
         guard let r = moldResults[mold.id] else { return "" }
         if let error = r.error { return error }
+        if mold.kind == .plaster {
+            let what = ["Formwork for the first pour", "Formwork for the second pour", "The plaster mold"][moldPlasterView.rawValue]
+            return "\(mold.name) · \(what)\(r.warnings.isEmpty ? "" : " · \(r.warnings.count) \(r.warnings.count == 1 ? "warning" : "warnings")")"
+        }
         return "\(mold.name) · \(r.warnings.isEmpty ? "ready to print" : "\(r.warnings.count) \(r.warnings.count == 1 ? "warning" : "warnings")") · drag to orbit"
     }
 
@@ -161,7 +200,7 @@ extension DocumentModel {
         let setups = document.molds
         guard let r = result else { return }  // the part's first rebuild is on its way; it comes back here when it lands
         guard !setups.isEmpty else {
-            moldResults = [:]; moldMeshSets = [:]; moldBuilding = false
+            moldResults = [:]; moldMeshSets = [:]; moldPourSets = [:]; moldBuilding = false
             sceneRevision += 1; overlayRevision += 1
             return
         }
@@ -175,6 +214,7 @@ extension DocumentModel {
             var results: [String: MoldResult] = [:]
             var halfMeshes: [String: [Mesh]] = [:]
             var markerMeshes: [String: [(id: String, name: String, mesh: Mesh)]] = [:]
+            var pourMeshes: [String: [[(id: String, name: String, mesh: Mesh)]]] = [:]
             for setup in setups {
                 var built: MoldResult
                 if let part = parts[setup.id] ?? nil {
@@ -183,10 +223,14 @@ extension DocumentModel {
                     built = MoldResult(setup: setup, error: "The body this mold is made around is gone.")
                 }
                 results[setup.id] = built
-                halfMeshes[setup.id] = built.halves.compactMap { try? $0.body.tessellate() }
+                // A plaster mold draws its plaster halves beside the body; its pieces to print are drawn as they stand for each pour.
+                halfMeshes[setup.id] = (built.plaster?.blocks ?? built.halves).compactMap { try? $0.body.tessellate() }
+                pourMeshes[setup.id] = built.plaster?.pours.map { pour in
+                    pour.compactMap { piece in (try? piece.body.tessellate()).map { (piece.id, piece.name, $0) } }
+                }
                 markerMeshes[setup.id] = Self.markers(of: built)
             }
-            await self.finishMolds(results, halfMeshes, markerMeshes, setups: setups, generation: gen, fit: fit)
+            await self.finishMolds(results, halfMeshes, markerMeshes, pourMeshes, setups: setups, generation: gen, fit: fit)
         }
     }
 
@@ -203,7 +247,7 @@ extension DocumentModel {
     }
 
     private func finishMolds(_ results: [String: MoldResult], _ halfMeshes: [String: [Mesh]], _ markerMeshes: [String: [(id: String, name: String, mesh: Mesh)]],
-                             setups: [MoldSetup], generation gen: Int, fit: Bool) {
+                             _ pourMeshes: [String: [[(id: String, name: String, mesh: Mesh)]]], setups: [MoldSetup], generation gen: Int, fit: Bool) {
         guard gen == moldGeneration else { return }  // a newer build is on its way
         moldBuilding = false
         moldResults = results
@@ -214,8 +258,9 @@ extension DocumentModel {
                 set.append(BodyMesh(index: 0, id: ghost.id, name: ghost.name, mesh: ghost.mesh))
             }
             // The pieces come after the body, in the order they were made (behind the plane first).
-            if let built = results[setup.id], let meshesOfHalves = halfMeshes[setup.id], !meshesOfHalves.isEmpty, meshesOfHalves.count == built.pieces.count {
-                for (half, mesh) in zip(built.halves, meshesOfHalves) { set.append(BodyMesh(index: set.count, id: half.id, name: half.name, mesh: mesh)) }
+            if let built = results[setup.id], case let shown = built.plaster?.blocks ?? built.halves, let meshesOfHalves = halfMeshes[setup.id],
+               !meshesOfHalves.isEmpty, meshesOfHalves.count == shown.count {
+                for (half, mesh) in zip(shown, meshesOfHalves) { set.append(BodyMesh(index: set.count, id: half.id, name: half.name, mesh: mesh)) }
             }
             for marker in markerMeshes[setup.id] ?? [] {
                 set.append(BodyMesh(index: set.count, id: marker.id, name: marker.name, mesh: marker.mesh))
@@ -223,6 +268,9 @@ extension DocumentModel {
             sets[setup.id] = set
         }
         moldMeshSets = sets
+        moldPourSets = pourMeshes.mapValues { pours in
+            pours.map { pour in pour.enumerated().map { BodyMesh(index: $0.offset, id: $0.element.id, name: $0.element.name, mesh: $0.element.mesh) } }
+        }
         if activeMoldID == nil || !setups.contains(where: { $0.id == activeMoldID }) { activeMoldID = setups.first?.id }
         sceneRevision += 1
         overlayRevision += 1
@@ -265,6 +313,13 @@ extension DocumentModel {
         }
     }
 
+    /// Printed mold or plaster formwork; sizes still at the other kind's starting value follow.
+    func setMoldKind(_ id: String, _ kind: MoldKind) {
+        moldPlasterView = .pour1
+        updateMold(id, "Change Mold Type") { $0.setKind(kind) }
+        fitAfterWorkspaceBuild = true
+    }
+
     /// Changes one mold's settings, as one undo step.
     func updateMold(_ id: String, _ action: String = "Change Mold", _ change: (inout MoldSetup) -> Void) {
         guard let i = document.molds.firstIndex(where: { $0.id == id }) else { return }
@@ -279,6 +334,7 @@ extension DocumentModel {
         mutate("Delete Mold") { $0.molds.removeAll { $0.id == id } }
         moldResults[id] = nil
         moldMeshSets[id] = nil
+        moldPourSets[id] = nil
         if activeMoldID == id { activeMoldID = document.molds.first?.id }
         if document.molds.isEmpty { choosingWorkspaceBody = true; fitRevision += 1 }
         sceneRevision += 1

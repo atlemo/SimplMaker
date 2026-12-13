@@ -112,9 +112,18 @@ enum AITools {
                 {success, document_id, revision, message, mold} where mold is what get_mold returns for it. A mold that cannot be built is still \
                 saved, with status "failed" and the reason in error. Fails with FEATURE_NOT_FOUND (no such body or mold), INVALID_ARGUMENTS, \
                 USER_BUSY or STALE_REVISION.
+
+                type "plaster" makes instead the printable formwork for a PLASTER slip-casting mold: two trays (each a plate with half the \
+                body and the pour spare on it) and two walls that clip around either tray. Then wall is the plaster around the body (default 25), \
+                gate_diameter the pour hole (default 20), keys the natches (default 10), key_clearance the fit between tray and walls, \
+                shrinkage the clay's shrinkage in per cent (default 0; slip is often 10 to 14), printed_wall the printed walls' thickness \
+                (default 3). Vents, casting and four pieces do not apply, and an undercut refuses the mold.
                 """,
                 inputSchema: object([
                     "document_id": ["type": "string", "description": "The part, from list_documents."],
+                    "type": ["type": "string", "enum": ["printed", "plaster"], "description": "A printed mold for silicone or resin (default), or the formwork for a plaster slip-casting mold."],
+                    "shrinkage": quantity("Plaster only: the clay's shrinkage in per cent (a plain number, default 0)."),
+                    "printed_wall": quantity("Plaster only: the thickness of the printed walls (default 3 mm)."),
                     "body_id": ["type": "string", "description": "To make a mold: the body to cast, from get_document."],
                     "mold_id": ["type": "string", "description": "To change or delete a mold: its id, from get_mold."],
                     "delete": ["type": "boolean", "description": "With mold_id: delete the mold."],
@@ -151,7 +160,7 @@ enum AITools {
 
                 Arguments: document_id (optional). Returns {document_id, revision, molds: [{id, name, body, parting, parting_offset, pour, wall, \
                 gate_diameter, gate_point, vent_diameter, vents, keys, key_size, key_clearance, status ("built" or "failed"), error, warnings, \
-                casting, undercut_faces, undercut_percent and no_draft_percent (which faces lean back against the pull, and how much of the surface is \
+                type ("printed" or "plaster"; a plaster mold also has shrinkage, printed_wall, plaster_g and water_g per pour, and slip_ml, and no silicone_ml), casting, undercut_faces, undercut_percent and no_draft_percent (which faces lean back against the pull, and how much of the surface is \
                 undercut or has no draft; present even when the mold was refused), silicone_ml (what the cavity holds: body, gate and vents; mix a little more), block_mm [x, y, z], parting_point, parting_normal \
                 (the half "in front" is the side the normal points to), pieces (2 or 4), cross (the axis of a four-piece mold's second plane, if named), \
                 cross_point and cross_normal (that plane, once built), halves (the ids of the pieces: behind the parting plane first; in a four-piece \

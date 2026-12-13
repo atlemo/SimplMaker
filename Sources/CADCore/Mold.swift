@@ -50,6 +50,12 @@ public enum MoldCasting: String, Codable, CaseIterable, Sendable {
     case silicone, resin
 }
 
+/// What is printed. A printed mold is the mold itself: a block with the cavity in it. A plaster mold is the formwork to pour a plaster
+/// slip-casting mold in: for each half a tray with half the body standing on it, and walls that clamp around the tray.
+public enum MoldKind: String, Codable, CaseIterable, Sendable {
+    case printed, plaster
+}
+
 /// Where the mold splits into its two halves.
 public enum MoldParting: Codable, Hashable, Sendable {
     /// The plane across an axis, through the middle of the body's bounding box.
@@ -91,21 +97,44 @@ public struct MoldSetup: Codable, Hashable, Sendable, Identifiable {
     /// The axis the second plane of a four-piece mold is square to (through the middle of the body); nil = chosen for the body: a plane
     /// that contains the pour direction, so the gate and the vents are cut lengthways.
     public var cross: MoldAxis?
+    public var kind: MoldKind
+    /// Plaster only: how much the cast clay shrinks from wet to fired, in per cent; the body is made that much bigger. A plain number.
+    public var shrinkage: String
+    /// Plaster only: the thickness of the printed walls and (at least) of the tray's plate.
+    public var shell: String
+
+    /// The sizes a mold of each kind starts with: the wall (in a plaster mold, the plaster around the body), the gate (the pour hole)
+    /// and the keys (the natches).
+    public static func defaults(for kind: MoldKind) -> (wall: String, gate: String, key: String) {
+        kind == .printed ? ("10 mm", "8 mm", "5 mm") : ("25 mm", "20 mm", "10 mm")
+    }
+
+    /// Changes the kind of mold. Sizes still at the old kind's starting value move to the new one's; changed ones are kept.
+    public mutating func setKind(_ next: MoldKind) {
+        guard next != kind else { return }
+        let old = Self.defaults(for: kind), new = Self.defaults(for: next)
+        if wall == old.wall { wall = new.wall }
+        if gateDiameter == old.gate { gateDiameter = new.gate }
+        if keyDiameter == old.key { keyDiameter = new.key }
+        kind = next
+        if next == .plaster { pieces = 2 }
+    }
 
     public init(id: String = UUID().uuidString, name: String, body: FeatureID, parting: MoldParting = .middle(.z),
                 partingOffset: String = "0 mm", up: MoldDirection = .plusZ, wall: String = "10 mm", gateDiameter: String = "8 mm",
                 gatePoint: MoldPoint? = nil, ventDiameter: String = "2 mm", vents: [MoldPoint] = [], keys: Bool = true,
                 keyDiameter: String = "5 mm", keyClearance: String = "0.3 mm", casting: MoldCasting = .silicone,
-                pieces: Int = 2, cross: MoldAxis? = nil) {
+                pieces: Int = 2, cross: MoldAxis? = nil, kind: MoldKind = .printed, shrinkage: String = "0", shell: String = "3 mm") {
         self.id = id; self.name = name; self.body = body; self.parting = parting; self.partingOffset = partingOffset
         self.up = up; self.wall = wall; self.gateDiameter = gateDiameter; self.gatePoint = gatePoint
         self.ventDiameter = ventDiameter; self.vents = vents; self.keys = keys; self.keyDiameter = keyDiameter
         self.keyClearance = keyClearance; self.casting = casting
         self.pieces = pieces == 4 ? 4 : 2; self.cross = cross
+        self.kind = kind; self.shrinkage = shrinkage; self.shell = shell
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, body, parting, partingOffset, up, wall, gateDiameter, gatePoint, ventDiameter, vents, keys, keyDiameter, keyClearance, casting, pieces, cross
+        case id, name, body, parting, partingOffset, up, wall, gateDiameter, gatePoint, ventDiameter, vents, keys, keyDiameter, keyClearance, casting, pieces, cross, kind, shrinkage, shell
     }
 
     /// Every setting is optional in a file, so a later version can add one and an older file still opens.
@@ -129,6 +158,9 @@ public struct MoldSetup: Codable, Hashable, Sendable, Identifiable {
         casting = try c.decodeIfPresent(MoldCasting.self, forKey: .casting) ?? d.casting
         pieces = (try c.decodeIfPresent(Int.self, forKey: .pieces)) == 4 ? 4 : 2
         cross = try c.decodeIfPresent(MoldAxis.self, forKey: .cross)
+        kind = try c.decodeIfPresent(MoldKind.self, forKey: .kind) ?? .printed
+        shrinkage = try c.decodeIfPresent(String.self, forKey: .shrinkage) ?? d.shrinkage
+        shell = try c.decodeIfPresent(String.self, forKey: .shell) ?? d.shell
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -150,6 +182,9 @@ public struct MoldSetup: Codable, Hashable, Sendable, Identifiable {
         if casting != .silicone { try c.encode(casting, forKey: .casting) }
         if pieces == 4 { try c.encode(pieces, forKey: .pieces) }
         try c.encodeIfPresent(cross, forKey: .cross)
+        if kind != .printed { try c.encode(kind, forKey: .kind) }
+        if shrinkage != "0" { try c.encode(shrinkage, forKey: .shrinkage) }
+        if shell != "3 mm" { try c.encode(shell, forKey: .shell) }
     }
 
     /// The ids the two halves have as bodies (the way a split names its pieces): behind the parting plane and in front of it.
@@ -159,9 +194,13 @@ public struct MoldSetup: Codable, Hashable, Sendable, Identifiable {
     /// behind the second plane first ("~a") and the one in front of it second ("~b").
     public var pieceIDs: [FeatureID] {
         let h = halfIDs
+        if kind == .plaster { return [h.behind, h.front, wallIDs.0, wallIDs.1] }  // the two trays, then the two walls
         return pieces == 4 ? [h.behind + "~a", h.behind + "~b", h.front + "~a", h.front + "~b"] : [h.behind, h.front]
     }
 
+    /// The two walls of a plaster mold's formwork (one set serves both pours).
+    public var wallIDs: (FeatureID, FeatureID) { ("mold~\(id)~wall~1", "mold~\(id)~wall~2") }
+
     /// Whether `bodyID` is one of the pieces of a mold (they all have ids that start "mold~" and name a side).
-    public static func isPiece(_ bodyID: FeatureID) -> Bool { bodyID.hasPrefix("mold~") && (bodyID.contains("~behind") || bodyID.contains("~front")) }
+    public static func isPiece(_ bodyID: FeatureID) -> Bool { bodyID.hasPrefix("mold~") && (bodyID.contains("~behind") || bodyID.contains("~front") || bodyID.contains("~wall~")) }
 }

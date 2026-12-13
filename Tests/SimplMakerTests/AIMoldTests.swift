@@ -89,6 +89,20 @@ import Testing
         }
     }
 
+    @Test func aPlasterMoldIsMadeAndExported() async throws {
+        try await withMoldEnabled {
+            let rig = try await open()
+            let made = try await rig.service.createMold(documentID: rig.id, expectedRevision: nil,
+                                                        args(["body_id": "b", "type": "plaster", "shrinkage": 12]))
+            let info = try #require(made.mold)
+            #expect(info.status == "built" && info.type == "plaster" && info.wall == "25 mm", "\(made.message)")
+            #expect(info.plasterG?.count == 2 && info.siliconeMl == nil && info.halves?.count == 4)
+            let file = try await rig.service.exportMold(documentID: rig.id, moldID: nil, format: "stl", fileName: "plaster-test-\(UUID().uuidString)")
+            #expect(file.bodies.count == 4)
+            try FileManager.default.removeItem(atPath: file.path)
+        }
+    }
+
     @Test func mistakesAreSaidInWords() async throws {
         try await withMoldEnabled {
             let t = try await open()

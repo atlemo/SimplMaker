@@ -138,6 +138,10 @@ final class DocumentModel {
     var moldPicking: MoldPick?
     /// The Check view: the body drawn alone, each face coloured by whether the halves can let go of it.
     var moldCheckView = false
+    /// What a plaster mold shows: its formwork for one pour or the other, or the plaster halves that come out of it.
+    var moldPlasterView = MoldPlasterView.pour1
+    /// The formwork of each plaster mold as it stands for each pour (drawn in place of `moldMeshSets`).
+    var moldPourSets: [String: [[BodyMesh]]] = [:]
     /// Something the last Mold action found worth saying (no vents needed, say), shown in the status bar until the next change.
     var moldNote: String?
     /// The mold's halves are out of date: the body or a setting changed while another workspace was showing.

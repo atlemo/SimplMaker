@@ -1,6 +1,6 @@
 ---
 title: Make a mold
-description: Make a printable mold around a body, in two or four pieces, to cast copies of it in silicone or resin. With a gate, vents, keys and a check that the pieces can let go.
+description: Make a printable mold around a body to cast copies of it in silicone or resin, or the formwork for a plaster slip-casting mold.
 ---
 
 The **Mold** workspace makes a mold you can 3D print. Pick a body and SimplMaker builds a block around it, cuts the block into two pieces (or four), and hollows out the shape of the body. Pour silicone or resin in, wait, open the mold, and there is a copy.
@@ -22,6 +22,8 @@ A mold is not a feature of the timeline. It is kept beside the part and linked t
 SimplMaker picks the settings for you: it parts the mold across the body's shortest side, through the middle, pours from the top, puts the gate at the highest point, and adds a 10 mm wall and keys. Change what does not suit.
 
 The pointer button in the header of the Bodies panel takes you back to choosing a body in the 3D view. You can make a mold of several bodies, one at a time. Each one is listed under **Molds**.
+
+Mold makes two kinds of mold. A **printed mold** (most of this page) is the mold itself. A [**plaster mold**](#plaster-mold) is the formwork you pour a plaster slip-casting mold in. Pick one with **Type** in the ribbon or the panel.
 
 ## Parting
 
@@ -80,6 +82,40 @@ The **Wall** (10 mm to start) is the thickness of the mold around the body. Ever
 
 **Open** (and the slider under **View** in the panel) draws the pieces apart so you can see the cavity. **Show Grid** is off in this workspace to keep the view clear, and switching it on affects the Mold and Split workspaces only.
 
+## Plaster mold
+
+Slip casting wants a mold of plaster, because plaster drinks the water out of the clay. SimplMaker prints what you need to pour one:
+
+- **Two trays.** Each is a flat plate with one half of the body standing on it, along with half of the pour spare (the funnel that becomes the hole you pour slip through).
+- **Two walls.** They clip together around a tray with binder clips on their flanges. The plate has a ridge that seats in a groove in the walls, so it cannot float up under the plaster. The same pair serves both trays.
+
+Choose **Plaster** under **Type**. The **View** group shows the formwork for pour **1**, for pour **2**, and the finished plaster **Mold** around the body.
+
+| Setting | To start | |
+|---|---|---|
+| **Plaster** | 25 mm | Plaster around the body. Under 20 mm it cracks easily |
+| **Pour hole** | 20 mm | Where the slip goes in |
+| **Natches** | 10 mm | Half balls that make the two plaster halves register |
+| **Shrinkage %** | 0 | How much your clay shrinks. The body is made that much bigger. Slip is often 10 to 14 % |
+| **Printed walls** | 3 mm | Thickness of the walls |
+| **Fit clearance** | 0.3 mm | Gap between tray and walls |
+
+The pour hole lies on the seam when the seam runs along the pour direction. When the seam lies across it (a flat part parted across Z and poured from the top, say), the hole stands on top of the body in one half, and is made smaller if it would hang over the edge.
+
+The panel tells you how much plaster and water each pour takes, at 70 parts water to 100 plaster by weight. Mix a little extra, and follow the bag.
+
+### Using it
+
+1. Print the trays with fine layers (every layer line ends up in the plaster) and the walls with three perimeters.
+2. Brush release agent on a tray and the walls, close the walls around the tray and clip them.
+3. Pour the plaster slowly to the rim and tap out the bubbles. When it has warmed and cooled again, unclip the walls and lift the block off the tray.
+4. Do the same with the other tray.
+5. Let both halves dry for several days. Then strap them together on their natches, fill with slip and keep topping up. Pour out when the wall is as thick as you want it.
+
+Do not put release agent inside the finished plaster mold: it seals the pores.
+
+Plaster does not bend, so an **undercut** refuses a plaster mold. Draft straight walls 2 to 3 degrees. Four pieces, vents and resin casting belong to printed molds only.
+
 ## Export
 
 **Export** writes the pieces as STL, 3MF or STEP, as one file or one for each piece, laid out for printing: parting face up, cavity open, side by side.
@@ -91,7 +127,8 @@ Print them in PLA or PETG with at least three perimeters. Seal the seam with rub
 - One body to a mold.
 - Planes square to X, Y or Z only, and flat parting surfaces.
 - A body with a hole right through it gets a pin that is part of the mold. That is fine for silicone.
-- No shrinkage allowance, clamps or tongue-and-groove seams yet.
+- No shrinkage allowance, clamps or tongue-and-groove seams in printed molds yet.
+- A plaster mold is two halves only.
 - The body has to be a valid solid. Repair a broken imported mesh in Design first.
 
 An AI assistant can make a mold too. See [Work with an AI assistant](doc:ai/assistant).

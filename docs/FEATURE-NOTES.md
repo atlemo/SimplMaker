@@ -139,3 +139,16 @@ A workspace between Design and Mold: cut a body that is too big for the printer 
 **Studio and screens** (`SplitStudio.swift`, `SplitViews.swift`): `splitResults` / `splitMeshSets` / `activeSplitID` / `splitBuilding` / `splitOpenAmount`, rebuild on a background thread like the molds, pieces tinted by cell parity (red when too big), "Open" slider moves pieces away from the middle along the grid. Ribbon groups Printer (menu) · Pieces (X/Y/Z menus) · Connector · Fit · View · Export; left Splits + Bodies, right Split panel. Entry: workspace list, ⌘K "Split to Print…", face context menu. Docs: `website/src/docs/print/split-to-print.md`. Icon: Lucide `puzzle` added to `IconGlyphs`.
 
 **Tests:** `PrintSplitBuilderTests` (19, kernel), `PrintSplitSetupTests` (8, core), `SplitStudioTests` (7, model). **Not checked in the real window** (the screen-control request was declined): ribbon menus, panel layout, dark mode, narrow window, export dialog, how the pieces look when open. **Not done:** MCP tools (`create_split` / `get_split` / `export_split`) and a design-guide topic; dragging cuts in the viewport; showing the printer volume as a box; heavy STL timing; the iPad build (this file set is Mac only).
+
+## Plaster mold (Mold workspace, 2026-12-12)
+
+`MoldSetup.kind == .plaster`: the formwork for a slip-casting mold, built by `PlasterMoldBuilder.swift` (not the block-minus-body recipe).
+Pieces: two trays (plate on the far side of the parting plane + body half + pour spare + ridge) and two clip-together walls with a groove,
+reused for both pours. Natches are half balls (dimple on the front tray, bump on the behind one). Both halves get the same plaster depth so
+one pair of walls fits. `shrinkage` scales the body about a point on the parting plane. `MoldResult.plaster` holds the plaster halves and
+the assembled views; `MoldPiece.printUp` turns trays plate-down for export. Plaster mix figures (0.94 g plaster, 0.66 g water per cm3 at
+consistency 70) and the fits (ridge 1.2 mm, clearance 0.3 mm) are first guesses: no test print yet. Not done: draft on the walls, printed
+clamps, more than two halves.
+**Release rules** (tested by lifting each plaster half off its tray): across the seam the spare widens outwards and a hand-placed pour
+hole is snapped to the seam; along the pull it narrows towards the plaster face and is shrunk until its foot stands in the body.
+Unproven: the ridge underside and groove roof are flat 1.2 mm overhangs that must fit at 0.3 mm clearance.
