@@ -167,4 +167,18 @@ import Testing
         view.animateCamera(to: flat)  // already there: nothing to do
         #expect(!view.isAnimatingCamera)
     }
+
+    @Test func orbitGoesOverThePolesAndUnderTheModel() {
+        var camera = Camera()
+        camera.pitch = 1.5
+        camera.orbit(dx: 0, dy: 40)  // 0.32 rad further: past straight down, nothing stops it
+        #expect(abs(camera.pitch - 1.82) < 1e-4)
+        camera.pitch = 0.1
+        camera.orbit(dx: 0, dy: -50)  // down through the horizon to below the floor
+        #expect(camera.pitch < 0 && camera.isBelowGround)
+        let yaw = camera.yaw
+        camera.pitch = 2.5  // upside down: a sideways drag turns the other way about Z
+        camera.orbit(dx: 10, dy: 0)
+        #expect(camera.yaw > yaw)
+    }
 }

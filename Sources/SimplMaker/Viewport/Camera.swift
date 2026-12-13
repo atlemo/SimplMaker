@@ -170,8 +170,11 @@ struct Camera {
     }
 
     mutating func orbit(dx: Float, dy: Float) {
-        yaw -= dx * 0.008
-        pitch = min(max(pitch + dy * 0.008, -.pi / 2), .pi / 2)
+        // No stop at straight up or down: the view goes on over the pole and ends up upside down, so the model
+        // can be turned freely, under it included. Once over, a sideways drag turns the other way about Z so that
+        // the model still follows the pointer.
+        yaw -= dx * 0.008 * (cos(pitch) < 0 ? -1 : 1)
+        pitch = remainder(pitch + dy * 0.008, 2 * .pi)
     }
 
     /// Turns the picture about the line of sight by `radians`, counter-clockwise on screen when positive.
